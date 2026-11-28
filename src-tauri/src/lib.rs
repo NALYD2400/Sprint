@@ -5,6 +5,7 @@ mod process_manager;
 mod project_icons;
 mod project_lock;
 mod project_scanner;
+mod pty_manager;
 mod shortcut;
 mod system;
 mod system_metrics;
@@ -19,6 +20,7 @@ use config_store::{
 use parking_lot::Mutex;
 use process_manager::ProcessManager;
 use project_scanner::{detect_stack, get_git_branch, DetectedStack};
+use pty_manager::{list_available_shells, PtyManager, ShellProfile};
 use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -27,12 +29,15 @@ pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub struct AppState {
     pub process_manager: ProcessManager,
+    pub pty_manager: PtyManager,
 }
 
 pub(crate) fn shutdown_all_managed_processes(app: &AppHandle) -> Result<(), String> {
     tunnel::stop_all_tunnels()?;
     let state = app.state::<Mutex<AppState>>();
-    state.lock().process_manager.stop_all_servers();
+    let guard = state.lock();
+    guard.pty_manager.kill_all();
+    guard.process_manager.stop_all_servers();
     Ok(())
 }
 
@@ -193,6 +198,51 @@ async fn stop_server_cmd(app: AppHandle, server_id: String) -> Result<(), String
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn list_available_shells_cmd() -> Vec<ShellProfile> {
+    list_available_shells()
+}
+
+#[tauri::command]
+fn pty_spawn_cmd(
+    app: AppHandle,
+    state: State<'_, Mutex<AppState>>,
+    session_id: String,
+    shell_id: String,
+    cwd: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<Option<u32>, String> {
+    let mgr = &state.lock().pty_manager;
+    mgr.spawn_session(app, session_id, shell_id, cwd, cols, rows)
+}
+
+#[tauri::command]
+fn pty_write_cmd(
+    state: State<'_, Mutex<AppState>>,
+    session_id: String,
+    data: String,
+) -> Result<(), String> {
+    let mgr = &state.lock().pty_manager;
+    mgr.write(&session_id, &data)
+}
+
+#[tauri::command]
+fn pty_resize_cmd(
+    state: State<'_, Mutex<AppState>>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let mgr = &state.lock().pty_manager;
+    mgr.resize(&session_id, cols, rows)
+}
+
+#[tauri::command]
+fn pty_kill_cmd(state: State<'_, Mutex<AppState>>, session_id: String) {
+    state.lock().pty_manager.kill_session(&session_id);
+}
+
 fn app_context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
@@ -215,6 +265,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Mutex::new(AppState {
             process_manager: ProcessManager::new(),
+            pty_manager: PtyManager::new(),
         }))
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
@@ -268,7 +319,13 @@ pub fn run() {
             project_icons::get_project_icons_cmd,
             start_server_cmd,
             stop_server_cmd,
+            list_available_shells_cmd,
+            pty_spawn_cmd,
+            pty_write_cmd,
+            pty_resize_cmd,
+            pty_kill_cmd,
             port_inspector::get_ports_cmd,
+            port_inspector::get_process_icons_cmd,
             port_inspector::kill_port_cmd,
             port_inspector::ping_port_cmd,
             system::open_vscode,

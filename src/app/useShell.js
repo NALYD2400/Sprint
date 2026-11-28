@@ -5,21 +5,34 @@ import { loadPrefs, savePrefs, applyPrefs } from '../lib/prefs';
 import { NAV_ITEMS } from '../lib/navigation';
 import { APP_VERSION, GITHUB_REPO, isNewerVersion } from '../lib/updates';
 import { isTauriEnv, subscribeTauri } from '../lib/tauri';
+import { killPty, listAvailableShells, DEFAULT_WINDOWS_SHELLS } from '../lib/ptyStore';
 import { useProjects } from '../hooks/useProjects';
 import {
   isServerLive,
   readActiveLogId,
   readDismissedLogIds,
-  readLogSplitMode,
   readOpenLogIds,
-  readSplitLogId,
   saveActiveLogId,
   saveDismissedLogIds,
-  saveLogSplitMode,
   saveOpenLogIds,
-  saveSplitLogId,
   syncLogTabs,
 } from '../lib/logTabs';
+import {
+  collectLeaves,
+  createLeaf,
+  findGroupForServer,
+  findLeaf,
+  findLeafByServer,
+  readLogGroups,
+  removeLeaf,
+  removeServerFromGroups,
+  replaceLeafServer,
+  sanitizeLogGroups,
+  saveLogGroups,
+  simulateDrop,
+  updateSplitRatio,
+} from '../lib/logLayout';
+import { useLogDrag } from '../hooks/useLogDrag';
 import {
   initialPreviewSelection,
   readDismissedTabs,
@@ -53,9 +66,8 @@ export function useShell() {
   const [openLogIds, setOpenLogIds] = useState(readOpenLogIds);
   const dismissedLogIdsRef = useRef(readDismissedLogIds());
   const [activeLogId, setActiveLogId] = useState(readActiveLogId);
-  const [splitLogId, setSplitLogId] = useState(readSplitLogId);
-  const [isLogSplitMode, setIsLogSplitMode] = useState(readLogSplitMode);
-  const [focusedLogPane, setFocusedLogPane] = useState(1);
+  const [logGroups, setLogGroups] = useState(readLogGroups);
+  const [focusedLeafId, setFocusedLeafId] = useState(null);
   const [openPreviewIds, setOpenPreviewIds] = useState([]);
   const dismissedPreviewIdsRef = useRef(readDismissedTabs());
   const previewInitializedRef = useRef(false);
@@ -64,9 +76,22 @@ export function useShell() {
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [prefs, setPrefs] = useState(loadPrefs);
   const [settingsSection, setSettingsSection] = useState('appearance');
+  const [availableShells, setAvailableShells] = useState(DEFAULT_WINDOWS_SHELLS);
+  const [terminalSessions, setTerminalSessions] = useState([]);
+  const termSeqRef = useRef(0);
 
   const { projects, saveProjectChange, reload: reloadProjects, loading } = useProjects();
   const projectIcons = useProjectIcons(projects);
+
+  useEffect(() => {
+    let cancelled = false;
+    listAvailableShells().then((shells) => {
+      if (!cancelled && shells.length) setAvailableShells(shells);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const allServers = useMemo(
     () =>
@@ -80,6 +105,11 @@ export function useShell() {
         })),
       ),
     [projects],
+  );
+
+  const allConsoleItems = useMemo(
+    () => [...allServers, ...terminalSessions],
+    [allServers, terminalSessions],
   );
 
   const previewServers = useMemo(
@@ -106,21 +136,33 @@ export function useShell() {
     browserTarget,
   };
 
+  const activeLogGroup = useMemo(
+    () => findGroupForServer(logGroups, activeLogId),
+    [logGroups, activeLogId],
+  );
+
+  const logLayout = useMemo(() => {
+    if (activeLogGroup) return activeLogGroup;
+    return activeLogId ? createLeaf(activeLogId, `single-${activeLogId}`) : null;
+  }, [activeLogGroup, activeLogId]);
+
   const logStateRef = useRef({
-    allServers,
+    allServers: allConsoleItems,
     openLogIds,
     activeLogId,
-    splitLogId,
-    isLogSplitMode,
-    focusedLogPane,
+    logGroups,
+    activeLogGroup,
+    logLayout,
+    focusedLeafId,
   });
   logStateRef.current = {
-    allServers,
+    allServers: allConsoleItems,
     openLogIds,
     activeLogId,
-    splitLogId,
-    isLogSplitMode,
-    focusedLogPane,
+    logGroups,
+    activeLogGroup,
+    logLayout,
+    focusedLeafId,
   };
 
   useEffect(() => {
@@ -135,7 +177,7 @@ export function useShell() {
     }
     if (dismissedChanged) saveDismissedLogIds(dismissedLogIdsRef.current);
 
-    const nextOpen = syncLogTabs(openLogIds, allServers, dismissedLogIdsRef.current);
+    const nextOpen = syncLogTabs(openLogIds, allConsoleItems, dismissedLogIdsRef.current);
     const openChanged =
       nextOpen.length !== openLogIds.length ||
       nextOpen.some((id, index) => id !== openLogIds[index]);
@@ -144,115 +186,52 @@ export function useShell() {
       saveOpenLogIds(nextOpen);
     }
 
+    const validLayoutIds = new Set(nextOpen);
+    const nextGroups = sanitizeLogGroups(logGroups, validLayoutIds);
+    if (JSON.stringify(nextGroups) !== JSON.stringify(logGroups)) {
+      setLogGroups(nextGroups);
+      saveLogGroups(nextGroups);
+    }
+
     const nextActive = nextOpen.includes(activeLogId) ? activeLogId : nextOpen[0] || null;
     if (nextActive !== activeLogId) {
       setActiveLogId(nextActive);
       saveActiveLogId(nextActive);
     }
 
-    const splitValid =
-      splitLogId &&
-      splitLogId !== nextActive &&
-      allServers.some((server) => server.id === splitLogId);
-    const nextSplit = splitValid
-      ? splitLogId
-      : nextOpen.find((id) => id !== nextActive) ||
-        allServers.find((server) => server.id !== nextActive)?.id ||
-        null;
-    if (nextSplit !== splitLogId) {
-      setSplitLogId(nextSplit);
-      saveSplitLogId(nextSplit);
+    const nextGroup = findGroupForServer(nextGroups, nextActive);
+    const nextLayout = nextGroup || (nextActive ? createLeaf(nextActive, `single-${nextActive}`) : null);
+    const currentFocused = findLeaf(nextLayout, focusedLeafId);
+    const nextFocused =
+      currentFocused ||
+      findLeafByServer(nextLayout, nextActive) ||
+      collectLeaves(nextLayout)[0] ||
+      null;
+    const nextFocusedId = nextFocused?.id || null;
+    if (nextFocusedId !== focusedLeafId) {
+      setFocusedLeafId(nextFocusedId);
     }
+  }, [loading, allServers, allConsoleItems, openLogIds, activeLogId, logGroups, focusedLeafId]);
 
-    if (allServers.length < 2 && isLogSplitMode) {
-      setIsLogSplitMode(false);
-      saveLogSplitMode(false);
-    }
-  }, [loading, allServers, openLogIds, activeLogId, splitLogId, isLogSplitMode]);
-
-  const openLogTab = useCallback((serverId, { navigate = true, pane } = {}) => {
-    if (!serverId) {
-      if (navigate) setActiveTab('terminal');
-      return;
-    }
-    if (dismissedLogIdsRef.current.delete(serverId)) {
-      saveDismissedLogIds(dismissedLogIdsRef.current);
-    }
-    const state = logStateRef.current;
-    const nextOpen = state.openLogIds.includes(serverId)
-      ? state.openLogIds
-      : [...state.openLogIds, serverId];
-    if (nextOpen !== state.openLogIds) {
-      setOpenLogIds(nextOpen);
-      saveOpenLogIds(nextOpen);
-    }
-
-    const targetPane = pane || (state.isLogSplitMode && state.focusedLogPane === 2 ? 2 : 1);
-    if (targetPane === 2 && state.isLogSplitMode) {
-      if (serverId === state.activeLogId) {
-        setFocusedLogPane(1);
-      } else {
-        setSplitLogId(serverId);
-        saveSplitLogId(serverId);
-        setFocusedLogPane(2);
-      }
-    } else {
-      if (
-        state.isLogSplitMode &&
-        serverId === state.splitLogId &&
-        state.activeLogId &&
-        state.activeLogId !== serverId
-      ) {
-        setSplitLogId(state.activeLogId);
-        saveSplitLogId(state.activeLogId);
-      }
-      setActiveLogId(serverId);
-      saveActiveLogId(serverId);
-      setFocusedLogPane(1);
-    }
-    if (navigate) setActiveTab('terminal');
+  const commitGroups = useCallback((nextGroups, preferredServerId = null, preferredLeafId = null) => {
+    setLogGroups(nextGroups);
+    saveLogGroups(nextGroups);
+    const targetServerId = preferredServerId || logStateRef.current.activeLogId;
+    const group = findGroupForServer(nextGroups, targetServerId);
+    const nextLayout = group || (targetServerId ? createLeaf(targetServerId, `single-${targetServerId}`) : null);
+    const leaves = collectLeaves(nextLayout);
+    const targetLeaf =
+      (preferredLeafId && findLeaf(nextLayout, preferredLeafId)) ||
+      (preferredServerId && findLeafByServer(nextLayout, preferredServerId)) ||
+      leaves[0] ||
+      null;
+    setFocusedLeafId(targetLeaf?.id || null);
+    const nextActive = targetLeaf?.serverId || targetServerId || null;
+    setActiveLogId(nextActive);
+    saveActiveLogId(nextActive);
   }, []);
 
-  const closeLogTab = useCallback((serverId) => {
-    const state = logStateRef.current;
-    const target = state.allServers.find((server) => server.id === serverId);
-    if (isServerLive(target)) {
-      dismissedLogIdsRef.current.add(serverId);
-      saveDismissedLogIds(dismissedLogIdsRef.current);
-    }
-    const closedIndex = state.openLogIds.indexOf(serverId);
-    const remaining = state.openLogIds.filter((id) => id !== serverId);
-    setOpenLogIds(remaining);
-    saveOpenLogIds(remaining);
-
-    const nextActive =
-      state.activeLogId === serverId
-        ? remaining[Math.max(0, closedIndex - 1)] || remaining[0] || null
-        : state.activeLogId;
-    if (nextActive !== state.activeLogId) {
-      setActiveLogId(nextActive);
-      saveActiveLogId(nextActive);
-    }
-
-    if (state.isLogSplitMode) {
-      if (!remaining.length) {
-        setIsLogSplitMode(false);
-        saveLogSplitMode(false);
-        setSplitLogId(null);
-        saveSplitLogId(null);
-        setFocusedLogPane(1);
-      } else if (state.splitLogId === serverId || state.splitLogId === nextActive) {
-        const nextSplit =
-          remaining.find((id) => id !== nextActive) ||
-          state.allServers.find((server) => server.id !== nextActive)?.id ||
-          null;
-        setSplitLogId(nextSplit);
-        saveSplitLogId(nextSplit);
-      }
-    }
-  }, []);
-
-  const setSplitLogServer = useCallback((serverId) => {
+  const ensureOpenLogId = useCallback((serverId) => {
     if (!serverId) return;
     if (dismissedLogIdsRef.current.delete(serverId)) {
       saveDismissedLogIds(dismissedLogIdsRef.current);
@@ -263,58 +242,231 @@ export function useShell() {
       setOpenLogIds(nextOpen);
       saveOpenLogIds(nextOpen);
     }
-    setSplitLogId(serverId);
-    saveSplitLogId(serverId);
-    setFocusedLogPane(2);
   }, []);
 
-  const toggleLogSplitMode = useCallback(() => {
-    const state = logStateRef.current;
-    if (state.allServers.length < 2) return;
-    const nextMode = !state.isLogSplitMode;
-    if (nextMode) {
-      const primaryId = state.activeLogId || state.openLogIds[0] || state.allServers[0]?.id || null;
-      const splitCandidate =
-        state.splitLogId &&
-        state.splitLogId !== primaryId &&
-        state.allServers.some((server) => server.id === state.splitLogId)
-          ? state.splitLogId
-          : state.openLogIds.find((id) => id !== primaryId) ||
-            state.allServers.find((server) => server.id !== primaryId)?.id ||
-            null;
-      const nextOpen = [...state.openLogIds];
-      for (const id of [primaryId, splitCandidate]) {
-        if (id) {
-          dismissedLogIdsRef.current.delete(id);
-          if (!nextOpen.includes(id)) nextOpen.push(id);
-        }
+  const openLogTab = useCallback(
+    (serverId, { navigate = true, leafId = null } = {}) => {
+      if (!serverId) {
+        if (navigate) setActiveTab('terminal');
+        return;
       }
-      saveDismissedLogIds(dismissedLogIdsRef.current);
-      if (nextOpen.length !== state.openLogIds.length) {
-        setOpenLogIds(nextOpen);
-        saveOpenLogIds(nextOpen);
+      ensureOpenLogId(serverId);
+      const state = logStateRef.current;
+      if (leafId && state.activeLogGroup) {
+        const cleanedGroups = removeServerFromGroups(
+          state.logGroups.filter((group) => group !== state.activeLogGroup),
+          serverId,
+        );
+        const updatedGroup = replaceLeafServer(state.activeLogGroup, leafId, serverId);
+        const nextGroups = [updatedGroup, ...cleanedGroups];
+        commitGroups(nextGroups, serverId, leafId);
+      } else {
+        const group = findGroupForServer(state.logGroups, serverId);
+        const leaf = group ? findLeafByServer(group, serverId) : null;
+        setActiveLogId(serverId);
+        saveActiveLogId(serverId);
+        setFocusedLeafId(leaf?.id || `single-${serverId}`);
       }
-      if (primaryId !== state.activeLogId) {
-        setActiveLogId(primaryId);
-        saveActiveLogId(primaryId);
+      if (navigate) setActiveTab('terminal');
+    },
+    [commitGroups, ensureOpenLogId],
+  );
+
+  const closeLogTab = useCallback(
+    (serverId) => {
+      const state = logStateRef.current;
+      const target = state.allServers.find((server) => server.id === serverId);
+      if (target?.kind === 'pty' || String(serverId).startsWith('term:')) {
+        killPty(serverId);
+        setTerminalSessions((prev) => prev.filter((item) => item.id !== serverId));
+      } else if (isServerLive(target)) {
+        dismissedLogIdsRef.current.add(serverId);
+        saveDismissedLogIds(dismissedLogIdsRef.current);
       }
-      if (splitCandidate !== state.splitLogId) {
-        setSplitLogId(splitCandidate);
-        saveSplitLogId(splitCandidate);
-      }
-    }
-    setIsLogSplitMode(nextMode);
-    saveLogSplitMode(nextMode);
-    setFocusedLogPane(1);
+      const closedIndex = state.openLogIds.indexOf(serverId);
+      const remaining = state.openLogIds.filter((id) => id !== serverId);
+      setOpenLogIds(remaining);
+      saveOpenLogIds(remaining);
+
+      const nextGroups = removeServerFromGroups(state.logGroups, serverId);
+      const nextActive =
+        state.activeLogId === serverId
+          ? remaining[Math.max(0, closedIndex - 1)] || remaining[0] || null
+          : state.activeLogId;
+      commitGroups(nextGroups, nextActive);
+    },
+    [commitGroups],
+  );
+
+  const openWindowsTerminal = useCallback(
+    ({ shellId, cwd, project = null, navigate = true } = {}) => {
+      const profile =
+        availableShells.find((item) => item.id === shellId) ||
+        availableShells[0] ||
+        DEFAULT_WINDOWS_SHELLS[0];
+      const sessionId = `term:${++termSeqRef.current}`;
+      const resolvedCwd = cwd || project?.root || '';
+      const folderLabel = resolvedCwd ? resolvedCwd.split(/[/\\]/).filter(Boolean).pop() : '';
+      const session = {
+        id: sessionId,
+        kind: 'pty',
+        shellId: profile.id,
+        shellLabel: profile.label,
+        name: profile.label,
+        projectId: project?.id || '__windows__',
+        projectName: project?.name || folderLabel || 'Terminal Windows',
+        projectRoot: resolvedCwd,
+        project: project || { framework: 'terminal', color: 'var(--accent-readable)' },
+        cwd: resolvedCwd,
+        port: 0,
+        state: 'running',
+        exitCode: null,
+        seq: 1,
+        spawnedOnce: false,
+      };
+      setTerminalSessions((prev) => [...prev, session]);
+      const nextOpen = [...logStateRef.current.openLogIds, sessionId];
+      setOpenLogIds(nextOpen);
+      saveOpenLogIds(nextOpen);
+      setActiveLogId(sessionId);
+      saveActiveLogId(sessionId);
+      setFocusedLeafId(`single-${sessionId}`);
+      if (navigate) setActiveTab('terminal');
+      return sessionId;
+    },
+    [availableShells],
+  );
+
+  const updateTerminalSessionStatus = useCallback((sessionId, state, exitCode = null) => {
+    setTerminalSessions((prev) =>
+      prev.map((item) => (item.id === sessionId ? { ...item, state, exitCode } : item)),
+    );
   }, []);
+
+  const restartWindowsTerminal = useCallback((sessionId) => {
+    killPty(sessionId);
+    setTerminalSessions((prev) =>
+      prev.map((item) =>
+        item.id === sessionId
+          ? { ...item, state: 'running', exitCode: null, spawnedOnce: false, seq: (item.seq || 1) + 1 }
+          : item,
+      ),
+    );
+  }, []);
+
+  const focusLogLeaf = useCallback((leafId) => {
+    const state = logStateRef.current;
+    const leaf = findLeaf(state.logLayout, leafId);
+    if (!leaf) return;
+    setFocusedLeafId(leaf.id);
+    if (leaf.serverId !== state.activeLogId) {
+      setActiveLogId(leaf.serverId);
+      saveActiveLogId(leaf.serverId);
+    }
+  }, []);
+
+  const detachLogPane = useCallback(
+    (leafId) => {
+      const state = logStateRef.current;
+      if (!state.activeLogGroup) return;
+      const remainingLayout = removeLeaf(state.activeLogGroup, leafId);
+      const remainingLeaves = collectLeaves(remainingLayout);
+      const otherGroups = state.logGroups.filter((group) => group !== state.activeLogGroup);
+      const nextGroups =
+        remainingLayout && remainingLeaves.length >= 2 ? [remainingLayout, ...otherGroups] : otherGroups;
+      const nextActive = remainingLeaves[0]?.serverId || state.activeLogId;
+      commitGroups(nextGroups, nextActive, remainingLeaves[0]?.id || null);
+    },
+    [commitGroups],
+  );
+
+  const unmergeLogPanes = useCallback(() => {
+    const state = logStateRef.current;
+    const targetGroup = state.activeLogGroup || state.logGroups[0];
+    if (!targetGroup) return;
+    const nextGroups = state.logGroups.filter((group) => group !== targetGroup);
+    commitGroups(nextGroups, state.activeLogId);
+  }, [commitGroups]);
+
+  const resizeLogSplit = useCallback((splitId, ratio) => {
+    setLogGroups((prev) => {
+      let changed = false;
+      const next = prev.map((group) => {
+        const updated = updateSplitRatio(group, splitId, ratio);
+        if (updated !== group) changed = true;
+        return updated;
+      });
+      if (changed) saveLogGroups(next);
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const handleDropLogTarget = useCallback(
+    (payload, target) => {
+      const serverId = payload?.server?.id;
+      if (!serverId || !target) return;
+      ensureOpenLogId(serverId);
+      const state = logStateRef.current;
+
+      if (target.kind === 'empty') {
+        setActiveLogId(serverId);
+        saveActiveLogId(serverId);
+        const group = findGroupForServer(state.logGroups, serverId);
+        const leaf = group ? findLeafByServer(group, serverId) : null;
+        setFocusedLeafId(leaf?.id || `single-${serverId}`);
+        setActiveTab('terminal');
+        return;
+      }
+
+      if ((target.kind === 'leaf' || target.kind === 'root') && state.logLayout) {
+        const otherGroups =
+          payload.kind === 'server'
+            ? removeServerFromGroups(
+                state.logGroups.filter((group) => group !== state.activeLogGroup),
+                serverId,
+              )
+            : state.logGroups.filter((group) => group !== state.activeLogGroup);
+
+        const nextLayout = simulateDrop(state.logLayout, payload, target);
+
+        const nextGroups =
+          nextLayout && collectLeaves(nextLayout).length >= 2
+            ? [nextLayout, ...otherGroups]
+            : otherGroups;
+        commitGroups(nextGroups, serverId);
+        setActiveTab('terminal');
+      }
+    },
+    [commitGroups, ensureOpenLogId],
+  );
+
+  const {
+    dragState: logDrag,
+    ghostRef: logDragGhostRef,
+    startLogDrag,
+    consumeSuppressedClick: consumeLogDragClick,
+  } = useLogDrag({
+    activeTab,
+    logLayout,
+    onEnterTerminalView: () => setActiveTab('terminal'),
+    onDropTarget: handleDropLogTarget,
+  });
 
   const openLogServers = useMemo(
     () =>
       openLogIds
-        .map((id) => allServers.find((server) => server.id === id))
+        .map((id) => allConsoleItems.find((server) => server.id === id))
         .filter(Boolean),
-    [openLogIds, allServers],
+    [openLogIds, allConsoleItems],
   );
+
+  const logPaneNumbersByServerId = useMemo(() => {
+    const map = {};
+    collectLeaves(logLayout).forEach((leaf, index) => {
+      map[leaf.serverId] = index + 1;
+    });
+    return map;
+  }, [logLayout]);
 
   useEffect(() => {
     if (loading) return;
@@ -519,10 +671,11 @@ export function useShell() {
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      const inPty = Boolean(event.target?.closest?.('.win-terminal-host'));
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
 
-      if (mod && key === 'k') {
+      if (mod && key === 'k' && !inPty) {
         event.preventDefault();
         setIsPaletteOpen((prev) => !prev);
         return;
@@ -538,12 +691,12 @@ export function useShell() {
         setActiveTab('settings');
         return;
       }
-      if (mod && key === 'n' && !isTyping(event.target)) {
+      if (mod && key === 'n' && !isTyping(event.target) && !inPty) {
         event.preventDefault();
         setIsAddModalOpen(true);
         return;
       }
-      if (mod && key === 'b') {
+      if (mod && key === 'b' && !inPty) {
         event.preventDefault();
         setPrefs((prev) => {
           const next = { ...prev, sidebarCollapsed: !prev.sidebarCollapsed };
@@ -552,7 +705,7 @@ export function useShell() {
         });
         return;
       }
-      if ((event.key === '?' || event.key === 'F1') && !isTyping(event.target) && !mod) {
+      if ((event.key === '?' || event.key === 'F1') && !isTyping(event.target) && !inPty && !mod) {
         event.preventDefault();
         setIsHelpOpen((prev) => !prev);
       }
@@ -597,17 +750,28 @@ export function useShell() {
     serverForm,
     setServerForm,
     allServers,
+    allConsoleItems,
+    availableShells,
     openLogIds,
     openLogServers,
     activeLogId,
-    splitLogId,
-    isLogSplitMode,
-    focusedLogPane,
-    setFocusedLogPane,
+    logGroups,
+    logLayout,
+    focusedLeafId,
+    logPaneNumbersByServerId,
+    logDrag,
+    logDragGhostRef,
+    startLogDrag,
+    consumeLogDragClick,
+    focusLogLeaf,
     openLogTab,
     closeLogTab,
-    setSplitLogServer,
-    toggleLogSplitMode,
+    openWindowsTerminal,
+    updateTerminalSessionStatus,
+    restartWindowsTerminal,
+    detachLogPane,
+    unmergeLogPanes,
+    resizeLogSplit,
     previewServers,
     openPreviewIds,
     openPreviewServers,

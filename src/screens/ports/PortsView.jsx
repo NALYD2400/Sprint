@@ -1,13 +1,14 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { RefreshCw, ExternalLink, Search, ShieldAlert, XCircle, Copy, MoreHorizontal, X, Folder, AppWindow, Shield, ChevronDown, ChevronUp } from 'lucide-react';
+import { RefreshCw, ExternalLink, Search, ShieldAlert, XCircle, Copy, MoreHorizontal, X, Folder, AppWindow, Shield, ChevronDown, ChevronUp, Braces } from 'lucide-react';
 import { triggerToast } from '../../lib/toastBus';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import PageHeader from '../../components/ui/PageHeader';
 import SprintNavIcon, { PageLogo } from '../../components/layout/SprintNavIcon';
+import SprintLoader from '../../components/ui/SprintLoader';
 import FloatingMenu from '../../components/ui/FloatingMenu';
 import ProjectAvatar from '../../components/ui/ProjectAvatar';
-import { portAccess, portCategory, projectWebUrl } from './portPresentation';
+import { formatProcessSubtitle, isRuntimeProcess, portAccess, portCategory, prettifyProcessName, projectWebUrl } from './portPresentation';
 import { markManualStop, unmarkManualStop } from '../../lib/serverLifecycle';
 import { isTauriEnv } from '../../lib/tauri';
 
@@ -64,6 +65,8 @@ function PortActions({ entry, project, category, onKill }) {
 
 export default function PortsView({ projects = [], projectIcons = {} }) {
   const [ports, setPorts] = useState([]);
+  const [processIcons, setProcessIcons] = useState({});
+  const fetchedIconPathsRef = useRef(new Set());
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('all');
@@ -129,6 +132,30 @@ export default function PortsView({ projects = [], projectIcons = {} }) {
     };
   }, [fetchPorts]);
 
+  useEffect(() => {
+    if (!isTauriEnv() || !ports.length) return;
+    const missing = [];
+    for (const entry of ports) {
+      const exePath = entry.exe_path;
+      if (exePath && !fetchedIconPathsRef.current.has(exePath)) {
+        fetchedIconPathsRef.current.add(exePath);
+        missing.push(exePath);
+      }
+    }
+    if (!missing.length) return;
+    let cancelled = false;
+    invoke('get_process_icons_cmd', { paths: missing })
+      .then((icons) => {
+        if (!cancelled && icons && Object.keys(icons).length) {
+          setProcessIcons((prev) => ({ ...prev, ...icons }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [ports]);
+
   const handleManualRefresh = () => {
     manualRefreshRef.current = true;
     fetchPorts();
@@ -157,49 +184,97 @@ export default function PortsView({ projects = [], projectIcons = {} }) {
     }
   };
 
-  // Mapper les serveurs Sprint actifs par port
-  const sprintServersMap = {};
-  projects.forEach((p) => {
-    (p.servers || []).forEach((srv) => {
-      if (srv.port && srv.state === 'running') {
-        sprintServersMap[srv.port] = {
+  // Mapper les serveurs Sprint actifs (ou correspondants par dossier de travail) par port
+  const { sprintServersMap, projectByPortAndRoot } = useMemo(() => {
+    const runningMap = {};
+    const configByPort = new Map();
+    const normPath = (value) => String(value || '').replace(/[\\/]+$/, '').toLowerCase();
+
+    projects.forEach((p) => {
+      const rootNorm = normPath(p.root);
+      (p.servers || []).forEach((srv) => {
+        if (!srv.port) return;
+        const descriptor = {
           id: srv.id,
           project: p,
           projectName: p.name,
           projectColor: p.color || 'var(--accent-color)',
+          projectRootNorm: rootNorm,
           serverName: srv.name,
           command: srv.command,
           state: srv.state,
           pid: srv.pid,
           url: srv.url,
         };
+        if (srv.state === 'running') {
+          runningMap[srv.port] = descriptor;
+        }
+        const list = configByPort.get(srv.port) || [];
+        list.push(descriptor);
+        configByPort.set(srv.port, list);
+      });
+    });
+
+    const resolvedByKey = {};
+    ports.forEach((entry) => {
+      if (runningMap[entry.port]) {
+        resolvedByKey[`${entry.port}:${entry.pid}`] = runningMap[entry.port];
+        return;
+      }
+      const candidates = configByPort.get(entry.port);
+      if (!candidates?.length) return;
+      const cwdNorm = normPath(entry.cwd);
+      const byCwd = cwdNorm
+        ? candidates.find(
+            (item) =>
+              item.projectRootNorm &&
+              (cwdNorm === item.projectRootNorm || cwdNorm.startsWith(`${item.projectRootNorm}\\`) || cwdNorm.startsWith(`${item.projectRootNorm}/`)),
+          )
+        : null;
+      if (byCwd) {
+        resolvedByKey[`${entry.port}:${entry.pid}`] = byCwd;
+      } else if (candidates.length === 1 && isRuntimeProcess(entry.process_name)) {
+        resolvedByKey[`${entry.port}:${entry.pid}`] = candidates[0];
       }
     });
-  });
+
+    return { sprintServersMap: runningMap, projectByPortAndRoot: resolvedByKey };
+  }, [projects, ports]);
+
+  const matchPortProject = useCallback(
+    (entry) => projectByPortAndRoot[`${entry.port}:${entry.pid}`] || sprintServersMap[entry.port] || null,
+    [projectByPortAndRoot, sprintServersMap],
+  );
 
   const counts = { projects: 0, applications: 0, windows: 0 };
-  ports.forEach((entry) => counts[portCategory(entry, sprintServersMap[entry.port])]++);
+  ports.forEach((entry) => counts[portCategory(entry, matchPortProject(entry))]++);
 
   const filteredPorts = ports
     .filter((p) => {
-      const isSprint = !!sprintServersMap[p.port];
+      const match = matchPortProject(p);
+      const isSprint = !!match;
 
-      if (filterType !== 'all' && portCategory(p, sprintServersMap[p.port]) !== filterType) return false;
+      if (filterType !== 'all' && portCategory(p, match) !== filterType) return false;
 
       if (!search) return true;
       const q = search.toLowerCase();
       return (
         p.port.toString().includes(q) ||
         (p.process_name || '').toLowerCase().includes(q) ||
+        prettifyProcessName(p.process_name).toLowerCase().includes(q) ||
+        (p.command_line || '').toLowerCase().includes(q) ||
+        (p.cwd || '').toLowerCase().includes(q) ||
         (p.local_address || '').toLowerCase().includes(q) ||
         String(p.pid ?? '').includes(q) ||
-        (isSprint && (sprintServersMap[p.port].projectName + ' ' + sprintServersMap[p.port].serverName).toLowerCase().includes(q))
+        (isSprint && (match.projectName + ' ' + match.serverName).toLowerCase().includes(q))
       );
     })
     .sort((a, b) => {
       const priorities = { projects: 0, applications: 1, windows: 2 };
+      const matchA = matchPortProject(a);
+      const matchB = matchPortProject(b);
       const comparison = sort.key === 'priority'
-        ? priorities[portCategory(a, sprintServersMap[a.port])] - priorities[portCategory(b, sprintServersMap[b.port])] || a.port - b.port :
+        ? priorities[portCategory(a, matchA)] - priorities[portCategory(b, matchB)] || a.port - b.port :
         sort.key === 'port' || sort.key === 'pid'
           ? Number(a[sort.key]) - Number(b[sort.key])
           : String(a[sort.key] || '').localeCompare(String(b[sort.key] || ''), 'fr');
@@ -220,60 +295,105 @@ export default function PortsView({ projects = [], projectIcons = {} }) {
       key,
       ascending: previous.key === key ? !previous.ascending : true,
     }));
+  const countSummary = `${filteredPorts.length} ${filteredPorts.length <= 1 ? 'port' : 'ports'}${
+    filteredPorts.length !== ports.length ? ` sur ${ports.length}` : ''
+  }`;
+  const headerLead = fetchError
+    ? isTauriEnv()
+      ? `${countSummary} · Actualisation en pause`
+      : 'Aperçu web · Scan système indisponible'
+    : updatedAt
+      ? `${countSummary} · ${updatedAt.toLocaleTimeString('fr-FR')}`
+      : 'Recherche des ports…';
+
   return (
     <div className="page ports-page">
       <PageHeader
-        title="Ports" icon={<SprintNavIcon name="ports" active />}
+        title="Ports"
+        lead={headerLead}
+        icon={<SprintNavIcon name="ports" active />}
         actions={
-          <><button className="btn" onClick={handleManualRefresh} disabled={loading}>
-            <RefreshCw size={14} className={showSpinner ? 'animate-spin' : ''} />
-            Actualiser
-          </button>
-          <button type="button" className="icon-button preview-controls-toggle" aria-expanded={showTools}
-            aria-controls="ports-controls" aria-label={showTools ? 'Replier les filtres des ports' : 'Afficher les filtres des ports'}
-            title={showTools ? 'Replier les filtres des ports' : 'Afficher les filtres des ports'} onClick={() => setShowTools((shown) => !shown)}>
-            <SprintNavIcon name="previewControls" active />{showTools ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          </button></>
+          <>
+            <button
+              type="button"
+              className="quiet-button ports-refresh-btn"
+              onClick={handleManualRefresh}
+              disabled={loading}
+            >
+              <RefreshCw size={14} className={showSpinner ? 'animate-spin' : ''} />
+              <span>Actualiser</span>
+            </button>
+            <button
+              type="button"
+              className="icon-button ports-controls-toggle"
+              aria-expanded={showTools}
+              aria-controls="ports-controls"
+              aria-label={showTools ? 'Replier les filtres des ports' : 'Afficher les filtres des ports'}
+              title={showTools ? 'Replier les filtres des ports' : 'Afficher les filtres des ports'}
+              onClick={() => setShowTools((shown) => !shown)}
+            >
+              <SprintNavIcon name="previewControls" active />
+              {showTools ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            </button>
+          </>
         }
       />
-      <div id="ports-controls" className="workspace-controls-drawer" aria-hidden={!showTools}
-        inert={!showTools ? true : undefined} style={{ height: showTools ? toolsHeight : 0 }}>
-      <div className="ports-tools workspace-toolbar" ref={toolsRef}>
-        <div className="server-filters" role="group" aria-label="Filtrer les ports">
-          {filters.map((filter) => (
-            <button
-              key={filter.id}
-              onClick={() => setFilterType(filter.id)}
-              aria-pressed={filterType === filter.id}
-            >
-              {filter.label}
-              <span className="text-zinc-400">{filter.count}</span>
-            </button>
-          ))}
+      <div
+        id="ports-controls"
+        className="workspace-controls-drawer"
+        aria-hidden={!showTools}
+        inert={!showTools ? true : undefined}
+        style={{ height: showTools ? toolsHeight : 0 }}
+      >
+        <div className="ports-tools workspace-toolbar" ref={toolsRef}>
+          <div className="server-filters" role="group" aria-label="Filtrer les ports">
+            {filters.map((filter) => (
+              <button
+                key={filter.id}
+                onClick={() => setFilterType(filter.id)}
+                aria-pressed={filterType === filter.id}
+              >
+                {filter.label}
+                <span>{filter.count}</span>
+              </button>
+            ))}
+          </div>
+          <div className="ports-tools-end">
+            <label className="workspace-search ports-search">
+              <Search size={14} aria-hidden="true" />
+              <input
+                aria-label="Filtrer les ports"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Port, projet, processus ou PID"
+              />
+              {search && (
+                <button
+                  type="button"
+                  className="ports-search-clear-btn"
+                  aria-label="Effacer la recherche des ports"
+                  onClick={() => setSearch('')}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </label>
+            <label className="ports-sort">
+              <span>Tri</span>
+              <select
+                className="control-input"
+                aria-label="Ordre des ports"
+                value={sort.key}
+                onChange={(event) => setSort({ key: event.target.value, ascending: true })}
+              >
+                <option value="priority">Projets en premier</option>
+                <option value="port">Numéro de port</option>
+                <option value="process_name">Processus</option>
+                <option value="pid">PID</option>
+              </select>
+            </label>
+          </div>
         </div>
-        <div className="ports-tools-end">
-          <label className="workspace-search ports-search">
-            <Search size={14} aria-hidden="true" />
-            <input
-              aria-label="Filtrer les ports"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Port, projet, processus ou PID"
-            />
-          </label>
-          {search && <button className="icon-button" aria-label="Effacer la recherche des ports"
-            onClick={() => setSearch('')}><X size={13} /></button>}
-          <label className="ports-sort">Tri <select className="control-input" aria-label="Ordre des ports" value={sort.key}
-            onChange={(event) => setSort({ key: event.target.value, ascending: true })}>
-            <option value="priority">Projets en premier</option><option value="port">Numéro de port</option>
-            <option value="process_name">Processus</option><option value="pid">PID</option>
-          </select></label>
-        </div>
-      </div>
-      </div>
-      <div className="ports-summary">
-        <span>{filteredPorts.length} {filteredPorts.length <= 1 ? 'port affiché' : 'ports affichés'}
-          {filteredPorts.length !== ports.length ? ' sur ' + ports.length : ''}</span>
       </div>
       {fetchError && (
         <div role="alert" className="text-xs text-rose-300 flex items-start gap-2 py-3">
@@ -283,13 +403,21 @@ export default function PortsView({ projects = [], projectIcons = {} }) {
       )}
       {filteredPorts.length === 0 ? (
         <div key={filterType} className="empty-state ports-filter-transition">
-          <PageLogo name="ports" />
-          <p className="text-zinc-100 mt-2">{loading ? 'Recherche des ports…' : 'Aucun port trouvé'}</p>
-          <p className="text-xs mt-2">
-            {search || filterType !== 'all'
-              ? 'Essayez une autre recherche ou affichez tous les ports.'
-              : 'Les connexions actives apparaîtront ici.'}
-          </p>
+          {loading ? (
+            <SprintLoader label="Chargement" detail="Recherche des ports…" />
+          ) : (
+            <>
+              <PageLogo name="ports" />
+              <p className="text-zinc-100 mt-2">Aucun port trouvé</p>
+            </>
+          )}
+          {!loading && (
+            <p className="text-xs mt-2">
+              {search || filterType !== 'all'
+                ? 'Essayez une autre recherche ou affichez tous les ports.'
+                : 'Les connexions actives apparaîtront ici.'}
+            </p>
+          )}
           {(search || filterType !== 'all') && (
             <button
               className="btn mt-4"
@@ -333,26 +461,61 @@ export default function PortsView({ projects = [], projectIcons = {} }) {
             </thead>
             <tbody>
               {filteredPorts.map((entry) => {
-                const match = sprintServersMap[entry.port];
+                const match = matchPortProject(entry);
                 const access = portAccess(entry);
                 const category = portCategory(entry, match);
-                const CategoryIcon = category === 'projects' ? Folder : category === 'windows' ? Shield : AppWindow;
+                const nativeIcon = entry.exe_path ? processIcons[entry.exe_path] : null;
+                const CategoryIcon =
+                  category === 'projects'
+                    ? Folder
+                    : category === 'windows'
+                      ? Shield
+                      : isRuntimeProcess(entry.process_name)
+                        ? Braces
+                        : AppWindow;
+                const title = match?.projectName || prettifyProcessName(entry.process_name);
+                const subtitle = formatProcessSubtitle(entry, match, category);
+                const fullTooltip = [
+                  match ? `${match.projectName} · ${match.serverName}` : entry.process_name,
+                  entry.cwd ? `Dossier : ${entry.cwd}` : null,
+                  entry.exe_path ? `Exécutable : ${entry.exe_path}` : null,
+                  entry.command_line ? `Commande : ${entry.command_line}` : null,
+                ]
+                  .filter(Boolean)
+                  .join('\n');
                 return (
                   <tr key={entry.protocol + '-' + entry.local_address + '-' + entry.port + '-' + entry.pid}>
-                    <td><strong className="port-number">:{entry.port}</strong><span className="port-detail">{entry.protocol || 'TCP'}</span></td>
-                    <td className="port-process">
-                      <div className="port-identity">
-                        {match ? <ProjectAvatar project={match.project} image={projectIcons[match.project.id]} small />
-                          : <span className="port-category-icon"><CategoryIcon size={19} /></span>}
-                        <div className="port-identity-text">
-                          <span className="port-process-title" title={match?.projectName || entry.process_name}>{match?.projectName || entry.process_name || 'Processus inconnu'}</span>
-                          <span className="port-detail" title={match ? match.serverName + ' · ' + entry.process_name : category === 'windows' ? 'Processus Windows identifié' : 'Application ou service non associé à un projet'}>
-                            {match ? match.serverName + ' · ' + entry.process_name : category === 'windows' ? 'Windows' : 'Application / service'}
-                          </span>
+                    <td>
+                      <div className="port-number-cell">
+                        <span className={`port-live-dot is-${category}`} aria-hidden="true" />
+                        <div>
+                          <strong className="port-number">:{entry.port}</strong>
+                          <span className="port-detail">{entry.protocol || 'TCP'}</span>
                         </div>
                       </div>
                     </td>
-                    <td className="font-mono text-xs text-zinc-400">{entry.pid ?? '—'}</td>
+                    <td className="port-process">
+                      <div className="port-identity" title={fullTooltip}>
+                        {match ? (
+                          <ProjectAvatar project={match.project} image={projectIcons[match.project.id]} />
+                        ) : nativeIcon ? (
+                          <span className="port-exe-icon" aria-hidden="true">
+                            <img src={nativeIcon} alt="" draggable="false" />
+                          </span>
+                        ) : (
+                          <span className={`port-category-icon is-${category}`} aria-hidden="true">
+                            <CategoryIcon size={20} strokeWidth={1.75} />
+                          </span>
+                        )}
+                        <div className="port-identity-text">
+                          <span className="port-process-title">{title}</span>
+                          <span className="port-detail">{subtitle}</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="port-pid-cell">
+                      <span className="port-pid-badge">{entry.pid ?? '—'}</span>
+                    </td>
                     <td>
                       <span className="port-access">{access.label}</span>
                       <span className="port-detail font-mono" title={access.address}>{access.address}</span>
@@ -362,7 +525,7 @@ export default function PortsView({ projects = [], projectIcons = {} }) {
                         const affected = ports.filter((item) => item.pid === selected.pid);
                         setConfirmKill({ pid: selected.pid, processName: selected.process_name, port: selected.port,
                           isSprint: !!match, affectedPorts: [...new Set(affected.map((item) => item.port))],
-                          serverIds: [...new Set(affected.map((item) => sprintServersMap[item.port]?.id).filter(Boolean))] });
+                          serverIds: [...new Set(affected.map((item) => matchPortProject(item)?.id).filter(Boolean))] });
                       }} />
                     </td>
                   </tr>
@@ -372,9 +535,6 @@ export default function PortsView({ projects = [], projectIcons = {} }) {
           </table>
         </div>
       )}
-      <p className="ports-footer" role="status">{fetchError ? (isTauriEnv() ? 'Actualisation interrompue · Derniers résultats conservés' : 'Aperçu web · Scan système indisponible')
-        : updatedAt ? 'Actualisation automatique · ' + updatedAt.toLocaleTimeString('fr-FR') : 'Recherche des ports…'}
-        <span>{fetchError ? 'Actualisation en pause' : 'Toutes les 3 secondes'}</span></p>
       <ConfirmDialog
         open={!!confirmKill}
         title={

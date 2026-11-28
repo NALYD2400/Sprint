@@ -84,6 +84,7 @@ export default function ProjectsView({
   projects,
   saveProjectChange,
   onOpenTerminal,
+  onOpenTerminalFolder,
   onOpenBrowser,
   onOpenEnvModal,
   onAddProject,
@@ -486,6 +487,17 @@ export default function ProjectsView({
                           >
                             Ouvrir le dossier
                           </MenuItem>
+                          {onOpenTerminalFolder && (
+                            <MenuItem
+                              icon={Terminal}
+                              onClick={() => {
+                                setOpenMenu(null);
+                                onOpenTerminalFolder(project);
+                              }}
+                            >
+                              Ouvrir un terminal ici
+                            </MenuItem>
+                          )}
                           <MenuItem
                             icon={Copy}
                             onClick={() => {

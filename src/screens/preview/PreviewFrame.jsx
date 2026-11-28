@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import SprintLoader from '../../components/ui/SprintLoader';
 
 /** Keep the actual iframe viewport at the selected dimensions, scale only its presentation. */
 export default function PreviewFrame({ url, frameKey, width, height, fit = true, children, name, showCaption = false, onRetry, onOpenExternal }) {
@@ -60,12 +61,16 @@ export default function PreviewFrame({ url, frameKey, width, height, fit = true,
         </div>
       )}
       {!placeholder && url && loadState !== 'loaded' && <div className="preview-loading" role="status">
-        <p>{loadState === 'slow' ? 'La page tarde à s’afficher' : 'Chargement de la page…'}</p>
-        {loadState === 'slow' && <>
-          <span>Vérifiez le serveur ou ouvrez la page dans votre navigateur.</span>
-          <div>{onRetry && <button className="btn" onClick={onRetry}>Réessayer</button>}
-            {onOpenExternal && <button className="btn" onClick={onOpenExternal}>Ouvrir dans le navigateur</button>}</div>
-        </>}
+        {loadState === 'slow' ? (
+          <>
+            <p>La page tarde à s’afficher</p>
+            <span>Vérifiez le serveur ou ouvrez la page dans votre navigateur.</span>
+            <div>{onRetry && <button className="btn" onClick={onRetry}>Réessayer</button>}
+              {onOpenExternal && <button className="btn" onClick={onOpenExternal}>Ouvrir dans le navigateur</button>}</div>
+          </>
+        ) : (
+          <SprintLoader label="Chargement de la page…" />
+        )}
       </div>}
     </div>
   );

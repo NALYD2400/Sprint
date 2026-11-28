@@ -25,6 +25,7 @@ import { useServerLogs } from '../../hooks/useServerLogs';
 import useServerOperations from '../../hooks/useServerOperations';
 import { startServer, stopServer } from '../../lib/serverActions';
 import EmptyState from '../../components/ui/EmptyState';
+import SprintLoader from '../../components/ui/SprintLoader';
 import { loadPreviewPrefs, savePreviewPrefs } from './previewPrefs';
 import SprintNavIcon from '../../components/layout/SprintNavIcon';
 import PreviewFrame from './PreviewFrame';
@@ -353,15 +354,17 @@ export default function BrowserView({
   } catch {}
   const canPreview = !!url && (!localTarget || online === true);
 
-  const offline = (
+  const offline = server && online === null ? (
+    <div className="empty-state-panel preview-offline">
+      <SprintLoader label="Chargement" />
+    </div>
+  ) : (
     <EmptyState
       className="preview-offline"
       mark="browser"
       title={
         server
-          ? online === null
-            ? 'Vérification du serveur…'
-            : `${server.projectName} est hors ligne`
+          ? `${server.projectName} est hors ligne`
           : servers.length
             ? 'Aucun aperçu ouvert'
             : 'Aucun serveur web configuré'

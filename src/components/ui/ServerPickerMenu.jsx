@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Search } from 'lucide-react';
+import { Play, Search, Terminal } from 'lucide-react';
 import FloatingMenu from './FloatingMenu';
 import ProjectAvatar from './ProjectAvatar';
 import { performServerAction } from '../../lib/serverActions';
@@ -12,7 +12,7 @@ const normalize = (text) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
-/** Portal popover listing projects and servers so any log console or web preview can be opened or started. */
+/** Portal popover listing projects and servers so any log console, pane, or web preview can be opened or switched. */
 export default function ServerPickerMenu({
   mode = 'logs',
   open,
@@ -21,18 +21,24 @@ export default function ServerPickerMenu({
   onClose,
   projects = [],
   projectIcons = {},
+  availableShells = [],
   openIds = [],
   activeId = null,
-  splitId = null,
-  isSplitMode = false,
+  paneNumbersByServerId = {},
+  paneNumber: targetPaneNumber = null,
+  disabledServerIds = null,
   onSelectServer,
   onStartServer,
+  onOpenWindowsTerminal,
   onGoToProjects,
 }) {
   const [query, setQuery] = useState('');
   const searchRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const getOperation = useServerOperations();
   const isPreview = mode === 'preview';
+  const isPane = mode === 'pane';
 
   useEffect(() => {
     if (!open) return undefined;
@@ -42,7 +48,7 @@ export default function ServerPickerMenu({
       if (event.type === 'keydown') {
         if (event.key === 'Escape') {
           event.stopPropagation();
-          onClose();
+          onCloseRef.current?.();
         }
         return;
       }
@@ -52,16 +58,16 @@ export default function ServerPickerMenu({
       ) {
         return;
       }
-      onClose();
+      onCloseRef.current?.();
     };
-    document.addEventListener('pointerdown', dismiss);
-    document.addEventListener('keydown', dismiss);
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('keydown', dismiss, true);
     return () => {
       cancelAnimationFrame(frame);
-      document.removeEventListener('pointerdown', dismiss);
-      document.removeEventListener('keydown', dismiss);
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('keydown', dismiss, true);
     };
-  }, [open, anchorRef, onClose]);
+  }, [open, anchorRef]);
 
   const allServers = useMemo(
     () =>
@@ -101,15 +107,47 @@ export default function ServerPickerMenu({
   if (!open) return null;
 
   return (
-    <FloatingMenu point={point} width={360} className="logs-picker-menu">
+    <FloatingMenu
+      point={point}
+      width={isPane ? 340 : 360}
+      className={isPane ? 'logs-picker-menu logs-pane-picker' : 'logs-picker-menu'}
+    >
       <div className="preview-menu-heading">
-        <strong>{isPreview ? 'Ouvrir un aperçu' : 'Ouvrir des logs'}</strong>
+        <strong>
+          {isPane
+            ? `Console ${targetPaneNumber || 1}`
+            : isPreview
+              ? 'Ouvrir un aperçu'
+              : 'Ouvrir des logs'}
+        </strong>
         <span>
-          {isPreview
-            ? 'Choisissez un aperçu ou lancez un serveur'
-            : 'Choisissez une console ou lancez un serveur'}
+          {isPane
+            ? 'Choisissez le serveur à afficher dans ce panneau'
+            : isPreview
+              ? 'Choisissez un aperçu ou lancez un serveur'
+              : 'Choisissez une console ou lancez un serveur'}
         </span>
       </div>
+
+      {!isPane && !isPreview && onOpenWindowsTerminal && availableShells.length > 0 && (
+        <div className="picker-shell-strip" aria-label="Lancer un terminal Windows">
+          {availableShells.map((shell) => (
+            <button
+              key={shell.id}
+              type="button"
+              className="quiet-button picker-shell-chip"
+              onClick={() => {
+                onOpenWindowsTerminal({ shellId: shell.id });
+                onClose();
+              }}
+              title={`Ouvrir ${shell.label}`}
+            >
+              <Terminal size={12} aria-hidden="true" />
+              <span>{shell.id === 'cmd' ? 'CMD' : shell.label.replace('Windows ', '')}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {allServers.length > 0 && (
         <label className="preview-menu-search">
@@ -145,6 +183,74 @@ export default function ServerPickerMenu({
           <div className="preview-server-empty" role="status">
             Aucun serveur trouvé.
           </div>
+        ) : isPane ? (
+          allServers
+            .filter(
+              (item) =>
+                !normalizedQuery ||
+                normalize(`${item.projectName} ${item.name} ${item.port || ''}`).includes(
+                  normalizedQuery,
+                ),
+            )
+            .map((item) => {
+              const pending = !!getOperation(item.id) || item.state === 'starting';
+              const live = isServerLive(item);
+              const tone = serverStatusTone(item);
+              const paneNumber = paneNumbersByServerId[item.id];
+              const isPrimary = item.id === activeId;
+              const isDisabled = !isPrimary && Boolean(disabledServerIds?.has(item.id));
+              const subtitle = [
+                item.projectName,
+                item.port > 0 ? `:${item.port}` : null,
+                live || pending || item.state === 'error' || item.lastExitReason
+                  ? serverStatusLabel(item, pending)
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ');
+
+              return (
+                <div
+                  key={item.id}
+                  className={`preview-server-option logs-pane-option${isPrimary ? ' is-current' : ''}${
+                    isDisabled ? ' is-disabled' : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-server-id={item.id}
+                    className="preview-server-option-select"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      if (isDisabled) return;
+                      onSelectServer(item.id);
+                      onClose();
+                    }}
+                  >
+                    <ProjectAvatar
+                      project={item.project}
+                      image={projectIcons[item.projectId]}
+                      small
+                    />
+                    <span className="logs-pane-option-copy">
+                      <strong>{item.name}</strong>
+                      <small>{subtitle}</small>
+                    </span>
+                    <span className="logs-pane-option-meta">
+                      {(isPrimary || (isDisabled && paneNumber)) && (
+                        <span className="logs-pane-option-badge">
+                          {isPrimary ? 'Actuel' : `Console ${paneNumber}`}
+                        </span>
+                      )}
+                      <span
+                        className={`server-dot is-${tone}${tone === 'running' ? ' running' : ''}`}
+                      />
+                    </span>
+                  </button>
+                </div>
+              );
+            })
         ) : (
           filteredGroups.map(({ project, servers }) => (
             <section className="preview-server-group" key={project.id} aria-label={project.name}>
@@ -156,14 +262,20 @@ export default function ServerPickerMenu({
                 const pending = !!getOperation(item.id) || item.state === 'starting';
                 const live = isServerLive(item);
                 const tone = serverStatusTone(item);
+                const paneNumber = !isPreview ? paneNumbersByServerId[item.id] : undefined;
+                const paneCount = !isPreview ? Object.keys(paneNumbersByServerId).length : 0;
                 const isPrimary = item.id === activeId;
-                const isSecondary = !isPreview && isSplitMode && item.id === splitId;
+                const isInLayout = Boolean(paneNumber);
                 const isOpen = openIds.includes(item.id);
-                const activeLabel = isPreview
-                  ? 'Aperçu actuel'
-                  : isSplitMode
-                    ? 'Console 1'
-                    : 'Actif';
+                const layoutLabel = isPreview
+                  ? isPrimary
+                    ? 'Aperçu actuel'
+                    : null
+                  : paneCount > 1 && paneNumber
+                    ? `Console ${paneNumber}`
+                    : isPrimary
+                      ? 'Actif'
+                      : null;
                 const statusText = [
                   item.port > 0 ? `:${item.port}` : null,
                   live || item.state === 'error' || item.lastExitReason
@@ -171,13 +283,7 @@ export default function ServerPickerMenu({
                     : !item.port
                       ? 'Arrêté'
                       : null,
-                  isPrimary
-                    ? activeLabel
-                    : isSecondary
-                      ? 'Console 2'
-                      : isOpen
-                        ? 'Ouvert'
-                        : null,
+                  layoutLabel || (isOpen ? 'Ouvert' : null),
                 ]
                   .filter(Boolean)
                   .join(' · ');
@@ -185,7 +291,7 @@ export default function ServerPickerMenu({
                 return (
                   <div
                     key={item.id}
-                    className={`preview-server-option${isPrimary || isSecondary ? ' is-current' : ''}`}
+                    className={`preview-server-option${isPrimary || isInLayout ? ' is-current' : ''}`}
                   >
                     <button
                       type="button"

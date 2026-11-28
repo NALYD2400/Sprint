@@ -343,6 +343,16 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
       (await page.locator('.sidebar-log-item').count()) === 2,
       'close button removes log tab from sidebar',
     );
+    await page.getByRole('button', { name: 'Replier Logs', exact: true }).click();
+    check(
+      (await page.locator('.sidebar-log-item').count()) === 0,
+      'sidebar tree toggle folds Logs children cleanly',
+    );
+    await page.getByRole('button', { name: 'Déplier Logs', exact: true }).click();
+    check(
+      (await page.locator('.sidebar-log-item').count()) === 2,
+      'sidebar tree toggle expands Logs children cleanly',
+    );
     await page.locator('.sidebar-log-item[data-server-id="server1"] .sidebar-log-select').click();
     await page.locator('.logs-active-server[data-server-id="server1"]').waitFor();
     await emit('server-status-changed', {
@@ -356,19 +366,30 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
       (await page.locator('.logs-active-server').getAttribute('data-server-id')) === 'server1',
       'stopped console remains selected',
     );
-    await page.getByRole('button', { name: 'Deux consoles', exact: true }).click();
+    const dragFrom = await page.locator('.sidebar-log-item[data-server-id="server2"] .sidebar-log-select').boundingBox();
+    const dropTarget = await page.locator('.terminal-panel').first().boundingBox();
+    await page.mouse.move(dragFrom.x + dragFrom.width / 2, dragFrom.y + dragFrom.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(dropTarget.x + dropTarget.width * 0.88, dropTarget.y + dropTarget.height * 0.5, { steps: 8 });
+    await page.locator('.terminal-drop-overlay.is-right').waitFor({ state: 'visible' });
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelectorAll('.terminal-panel').length === 2);
     check(
-      (await page.getByRole('combobox', { name: 'Console 2', exact: true }).inputValue()) !==
-        'server1',
+      (await page.locator('.sidebar-merged-case .sidebar-log-item').count()) === 2,
+      'sidebar groups merged consoles into one unified card',
+    );
+    check(
+      (await page.locator('.terminal-panel').nth(1).getAttribute('data-server-id')) !== 'server1',
       'split consoles are distinct',
     );
+    await page.getByRole('button', { name: 'Console 2', exact: true }).click();
+    await page.locator('.logs-pane-picker').waitFor({ state: 'visible' });
     check(
-      await page
-        .getByRole('combobox', { name: 'Console 2', exact: true })
-        .locator('option[value="server1"]')
-        .isDisabled(),
+      await page.locator('.logs-pane-picker [data-server-id="server1"]').isDisabled(),
       'duplicate server option disabled',
     );
+    await page.keyboard.press('Escape');
+    await page.locator('.logs-pane-picker').waitFor({ state: 'hidden' });
     await page.evaluate(async () => {
       await Promise.all(
         Array.from({ length: 2100 }, (_, i) =>
@@ -420,7 +441,12 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
       'clear empties log cache',
     );
     await page.setViewportSize({ width: 1320, height: 860 });
-    await page.getByRole('button', { name: 'Une console', exact: true }).click();
+    await page.locator('.logs-unmerge-btn').click();
+    await page.waitForFunction(() => document.querySelectorAll('.terminal-panel').length === 1);
+    check(
+      (await page.locator('.sidebar-merged-case').count()) === 0,
+      'unmerging restores single console and separates sidebar card',
+    );
     await page.screenshot({ path: art + '/sprint-logs-redesign-light.png' });
     await setTheme('dark');
     await page.screenshot({ path: art + '/sprint-logs-redesign-dark.png' });
@@ -438,8 +464,11 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     await page.evaluate(() => (window.__failStart = false));
     await emit('server-status-changed', {server_id: 'server1', state: 'running', pid: 1234});
     await page.waitForTimeout(100);
-    check(await primaryPanel.getByRole('heading', { name: 'En attente des premières lignes' }).isVisible(),
-      'running console explains why it is empty');
+    check(
+      (await primaryPanel.locator('.sprint-loader').isVisible()) &&
+        (await primaryPanel.locator('.sprint-loader-label').innerText()) === 'Chargement',
+      'running console shows clean loading indicator while awaiting output',
+    );
     for (const line of ['Vite running', 'Ready in 200 ms', 'Error: missing module', 'Info: request /contact', 'Failed to compile'])
       await emit('server-log-line', {server_id: 'server1', line});
     await page.waitForTimeout(150);

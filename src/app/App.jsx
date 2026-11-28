@@ -1,12 +1,15 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import ColorBendsBackground from '../components/ui/ColorBendsBackground';
 import TitleBar from '../components/layout/TitleBar';
 import Sidebar from '../components/layout/Sidebar';
 import ToastContainer from '../components/ui/ToastContainer';
+import ProjectAvatar from '../components/ui/ProjectAvatar';
 import WorkspaceMain from './Workspace';
 import AppModals from './AppModals';
 import { useShell } from './useShell';
 import { resolveTheme } from '../lib/prefs';
+import { describeDropTarget } from '../lib/logLayout';
 import SystemMetricsProvider from '../components/layout/SystemMetricsProvider';
 
 export default function App() {
@@ -72,13 +75,18 @@ function AppShell() {
           onToggleCollapsed={() => shell.updatePrefs({ sidebarCollapsed: !shell.prefs.sidebarCollapsed })}
           projects={shell.projects}
           projectIcons={shell.projectIcons}
+          availableShells={shell.availableShells}
           openLogIds={shell.openLogIds}
           openLogServers={shell.openLogServers}
           activeLogId={shell.activeLogId}
-          splitLogId={shell.splitLogId}
-          isLogSplitMode={shell.isLogSplitMode}
+          logGroups={shell.logGroups}
+          logPaneNumbersByServerId={shell.logPaneNumbersByServerId}
+          onStartLogDrag={shell.startLogDrag}
+          consumeLogDragClick={shell.consumeLogDragClick}
+          onUnmergeLogPanes={shell.unmergeLogPanes}
           onOpenLogTab={shell.openLogTab}
           onCloseLogTab={shell.closeLogTab}
+          onOpenWindowsTerminal={shell.openWindowsTerminal}
           openPreviewIds={shell.openPreviewIds}
           openPreviewServers={shell.openPreviewServers}
           activePreviewId={shell.activePreviewId}
@@ -90,6 +98,29 @@ function AppShell() {
 
       <AppModals shell={shell} />
       <ToastContainer />
+      {shell.logDrag?.active &&
+        createPortal(
+          <div
+            ref={shell.logDragGhostRef}
+            className="log-drag-ghost"
+            aria-hidden="true"
+          >
+            <ProjectAvatar
+              project={shell.logDrag.payload.server.project}
+              image={shell.projectIcons[shell.logDrag.payload.server.projectId]}
+              small
+            />
+            <div className="log-drag-ghost-copy">
+              <strong>{shell.logDrag.payload.server.name}</strong>
+              <span>
+                {shell.logDrag.target
+                  ? describeDropTarget(shell.logDrag.target, shell.logDrag.payload)
+                  : shell.logDrag.payload.server.projectName}
+              </span>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

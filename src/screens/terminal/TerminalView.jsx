@@ -8,19 +8,27 @@ import {
   Download,
   Search,
   ArrowDown,
-  Columns,
+  GripVertical,
   Play,
   Plus,
   ArrowRight,
   Loader2,
+  Ungroup,
   X,
   ChevronDown,
   ChevronUp,
   Square,
+  Terminal,
+  RotateCw,
+  FolderOpen,
 } from 'lucide-react';
 import PageHeader from '../../components/ui/PageHeader';
 import SprintNavIcon, { PageLogo } from '../../components/layout/SprintNavIcon';
 import EmptyState from '../../components/ui/EmptyState';
+import SprintLoader from '../../components/ui/SprintLoader';
+import FloatingMenu from '../../components/ui/FloatingMenu';
+import WindowsTerminalPane from '../../components/terminal/WindowsTerminalPane';
+import { isTauriEnv } from '../../lib/tauri';
 import useServerOperations from '../../hooks/useServerOperations';
 import { performServerAction } from '../../lib/serverActions';
 import { triggerToast } from '../../lib/toastBus';
@@ -33,6 +41,7 @@ import {
   serverStatusLabel,
   serverStatusTone,
 } from '../../lib/logTabs';
+import { collectLeaves, describeDropTarget } from '../../lib/logLayout';
 
 // Nombre max de lignes rendues dans le DOM (fenêtre glissante)
 const MAX_RENDERED_LINES = 500;
@@ -66,59 +75,72 @@ const LogLine = React.memo(function LogLine({ entry, lineNumber, showRaw, active
 });
 
 function SplitPanelHeader({
+  leafId,
   paneNumber,
   server,
-  servers,
-  otherId,
-  onChange,
   onStart,
   onStop,
+  onRestartTerminal,
+  onDetach,
+  onStartDrag,
   pending,
+  showTools,
+  onToggleTools,
+  pickerOpen = false,
+  onOpenPicker,
 }) {
-  const groups = useMemo(() => {
-    const map = new Map();
-    for (const item of servers) {
-      if (!map.has(item.projectId)) {
-        map.set(item.projectId, { name: item.projectName, servers: [] });
-      }
-      map.get(item.projectId).servers.push(item);
-    }
-    return [...map];
-  }, [servers]);
-
+  const switcherRef = useRef(null);
+  const isPty = server?.kind === 'pty';
   const live = isServerLive(server);
   const tone = serverStatusTone(server);
 
   return (
-    <div className="terminal-panel-head">
-      <span className="terminal-pane-badge" aria-hidden="true">
-        {paneNumber}
-      </span>
-      <select
-        id={`console-server-${paneNumber}`}
-        className="control-input terminal-pane-select"
-        aria-label={`Console ${paneNumber}`}
-        value={server?.id || ''}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {!server && <option value="">Choisir un serveur</option>}
-        {groups.map(([id, group]) => (
-          <optgroup key={id} label={group.name}>
-            {group.servers.map((item) => (
-              <option key={item.id} value={item.id} disabled={item.id === otherId}>
-                {item.projectName} · {item.name}
-                {item.port ? ` · :${item.port}` : ''}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-      {server && (
-        <span className="terminal-pane-status" title={serverStatusLabel(server, pending)}>
-          <span className={`server-dot is-${tone}${tone === 'running' ? ' running' : ''}`} />
+    <div
+      className="terminal-panel-head"
+      onPointerDown={(event) => onStartDrag?.({ kind: 'pane', leafId, server }, event)}
+      title="Glisser cette barre pour déplacer la console"
+    >
+      <div className="terminal-pane-drag-zone">
+        <GripVertical size={13} className="terminal-pane-grip" aria-hidden="true" />
+        <span className="terminal-pane-badge" aria-hidden="true">
+          {paneNumber}
         </span>
-      )}
-      {server && (
+        <span className="terminal-pane-title">
+          {server ? (
+            <>
+              <span className="terminal-pane-project">{server.projectName}</span>
+              <span className="terminal-pane-sep" aria-hidden="true">/</span>
+              <strong>{server.name}</strong>
+              {server.port > 0 && <span className="terminal-pane-port">:{server.port}</span>}
+            </>
+          ) : (
+            <span>Choisir un serveur</span>
+          )}
+        </span>
+        {server && (
+          <span className="terminal-pane-status" title={serverStatusLabel(server, pending)}>
+            <span className={`server-dot is-${tone}${tone === 'running' ? ' running' : ''}`} />
+          </span>
+        )}
+      </div>
+      <button
+        ref={switcherRef}
+        id={`console-server-${paneNumber}`}
+        type="button"
+        className="terminal-pane-switcher"
+        aria-label={`Console ${paneNumber}`}
+        aria-haspopup="menu"
+        aria-expanded={pickerOpen}
+        title="Changer de serveur dans ce panneau"
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpenPicker?.(leafId, paneNumber, server?.id || null, switcherRef.current);
+        }}
+      >
+        <ChevronDown size={13} aria-hidden="true" />
+      </button>
+      {server && !isPty && (
         <button
           type="button"
           className={`quiet-button terminal-pane-action ${live ? 'is-stop' : 'is-start'}`}
@@ -137,28 +159,66 @@ function SplitPanelHeader({
           <span>{pending ? '…' : live ? 'Arrêter' : 'Lancer'}</span>
         </button>
       )}
+      {isPty && (
+        <button
+          type="button"
+          className="quiet-button terminal-pane-action"
+          onClick={() => onRestartTerminal?.(server.id)}
+          aria-label={`Relancer ${server.name} · Console ${paneNumber}`}
+          title="Relancer ce terminal"
+        >
+          <RotateCw size={12} />
+          <span>Relancer</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="icon-button terminal-pane-controls-toggle"
+        aria-expanded={showTools}
+        aria-controls={`terminal-controls-${paneNumber}`}
+        aria-label={`${showTools ? 'Replier' : 'Afficher'} les commandes · Console ${paneNumber}`}
+        title={showTools ? 'Replier les commandes' : 'Afficher les commandes'}
+        onClick={onToggleTools}
+      >
+        <SprintNavIcon name="previewControls" active />
+        {showTools ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+      </button>
+      <button
+        type="button"
+        className="icon-button terminal-pane-close"
+        onClick={() => onDetach?.(leafId)}
+        aria-label={`Fermer la console ${paneNumber}`}
+        title="Défusionner cette console"
+      >
+        <X size={13} />
+      </button>
     </div>
   );
 }
 
 // Single Terminal Panel Component
 function TerminalPanel({
+  leafId,
   paneNumber = 1,
   server,
-  allServers = [],
-  otherServerId = null,
-  isSplitMode = false,
+  isMultiPane = false,
   isFocused = true,
-  onFocusPane,
-  onChangeServer,
+  onFocusLeaf,
   onStart,
   onStop,
+  onTerminalStatusChange,
+  onRestartTerminal,
+  onDetach,
+  onStartDrag,
   pending,
   showTools,
   onRequestShowTools,
+  pickerOpen = false,
+  onOpenPicker,
 }) {
+  const isPty = server?.kind === 'pty';
   const titlePrefix = `Console ${paneNumber}`;
-  const { logs, clearLogs } = useServerLogs(server?.id);
+  const { logs, clearLogs } = useServerLogs(isPty ? null : server?.id);
   const [filter, setFilter] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
   const [expandedHistory, setExpandedHistory] = useState(false);
@@ -166,19 +226,21 @@ function TerminalPanel({
   const [copied, setCopied] = useState(false);
   const [frozenLogs, setFrozenLogs] = useState(null);
   const [activeErrorId, setActiveErrorId] = useState(null);
+  const [paneShowTools, setPaneShowTools] = useState(true);
   const pausedAt = useRef(0);
   const copyTimer = useRef(null);
   const scrollRef = useRef(null);
   const toolsRef = useRef(null);
   const searchInputRef = useRef(null);
   const [toolsHeight, setToolsHeight] = useState(0);
+  const effectiveShowTools = isMultiPane ? paneShowTools : showTools;
 
   useLayoutEffect(() => {
-    if (showTools && toolsRef.current) {
+    if (effectiveShowTools && toolsRef.current) {
       const height = toolsRef.current.scrollHeight;
       if (height > 0) setToolsHeight(height);
     }
-  }, [showTools, filter, level]);
+  }, [effectiveShowTools, filter, level]);
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -195,13 +257,16 @@ function TerminalPanel({
       if (event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault();
-        if (!showTools) onRequestShowTools?.();
+        if (!effectiveShowTools) {
+          if (isMultiPane) setPaneShowTools(true);
+          else onRequestShowTools?.();
+        }
         requestAnimationFrame(() => searchInputRef.current?.focus());
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFocused, showTools, onRequestShowTools]);
+  }, [isFocused, effectiveShowTools, isMultiPane, onRequestShowTools]);
 
   // Réglage utilisateur : nettoyage ANSI des logs
   const showRawAnsi = readStoredSetting('clean_ansi_logs') === 'false';
@@ -313,29 +378,45 @@ function TerminalPanel({
 
   return (
     <div
-      className={`terminal-panel${isSplitMode && isFocused ? ' is-focused' : ''}`}
-      onPointerDown={() => isSplitMode && onFocusPane?.(paneNumber)}
+      data-server-id={server?.id || ''}
+      className={`terminal-panel${isMultiPane && isFocused ? ' is-focused' : ''}${isPty ? ' is-pty' : ''}`}
+      onPointerDown={() => isMultiPane && onFocusLeaf?.(leafId)}
     >
-      {isSplitMode && (
+      {isMultiPane && (
         <SplitPanelHeader
+          leafId={leafId}
           paneNumber={paneNumber}
           server={server}
-          servers={allServers}
-          otherId={otherServerId}
-          onChange={onChangeServer}
           onStart={onStart}
           onStop={onStop}
+          onRestartTerminal={onRestartTerminal}
+          onDetach={onDetach}
+          onStartDrag={onStartDrag}
           pending={pending}
+          showTools={paneShowTools}
+          onToggleTools={() => setPaneShowTools((shown) => !shown)}
+          pickerOpen={pickerOpen}
+          onOpenPicker={onOpenPicker}
         />
       )}
 
-      <div
-        id={`terminal-controls-${paneNumber}`}
-        className="workspace-controls-drawer"
-        aria-hidden={!showTools}
-        inert={!showTools ? true : undefined}
-        style={{ height: showTools ? toolsHeight : 0 }}
-      >
+      {isPty ? (
+        <WindowsTerminalPane
+          session={server}
+          isFocused={isFocused}
+          showTools={effectiveShowTools}
+          onStatusChange={onTerminalStatusChange}
+          onRestart={onRestartTerminal}
+        />
+      ) : (
+        <>
+          <div
+            id={`terminal-controls-${paneNumber}`}
+            className="workspace-controls-drawer"
+            aria-hidden={!effectiveShowTools}
+            inert={!effectiveShowTools ? true : undefined}
+            style={{ height: effectiveShowTools ? toolsHeight : 0 }}
+          >
         <div className="terminal-controls-content" ref={toolsRef}>
           <div className="terminal-toolbar">
             <div className="terminal-actions">
@@ -498,35 +579,27 @@ function TerminalPanel({
                 Réinitialiser les filtres
               </button>
             </EmptyState>
+          ) : live || pending ? (
+            <div className="empty-state-panel">
+              <SprintLoader label="Chargement" />
+            </div>
           ) : (
             <EmptyState
               mark="terminal"
-              title={
-                server.state === 'running'
-                  ? 'En attente des premières lignes'
-                  : server.state === 'starting'
-                    ? 'Démarrage du serveur…'
-                    : 'Ce serveur est arrêté'
-              }
-              description={
-                live
-                  ? 'Les nouvelles sorties du serveur apparaîtront ici.'
-                  : 'Lancez-le pour voir ses logs dans cette console.'
-              }
+              title="Ce serveur est arrêté"
+              description="Lancez-le pour voir ses logs dans cette console."
               command={server.command}
             >
-              {!live && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={pending}
-                  onClick={() => onStart(server)}
-                  aria-label={`Lancer le serveur · ${titlePrefix}`}
-                >
-                  {pending ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-                  {pending ? 'Lancement…' : 'Lancer le serveur'}
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn"
+                disabled={pending}
+                onClick={() => onStart(server)}
+                aria-label={`Lancer le serveur · ${titlePrefix}`}
+              >
+                <Play size={14} />
+                Lancer le serveur
+              </button>
             </EmptyState>
           )
         ) : (
@@ -594,7 +667,272 @@ function TerminalPanel({
           </button>
         )}
       </div>
+        </>
+      )}
     </div>
+  );
+}
+
+function LogLayoutBranch({
+  node,
+  paneIndexByLeafId,
+  allServers,
+  isMultiPane,
+  focusedLeafId,
+  logDrag,
+  showTools,
+  getOperation,
+  onFocusLeaf,
+  onStartServer,
+  onStopServer,
+  onTerminalStatusChange,
+  onRestartTerminal,
+  onDetachPane,
+  onStartLogDrag,
+  onResizeSplit,
+  onRequestShowTools,
+  openPickerLeafId,
+  onOpenPanePicker,
+}) {
+  const splitRef = useRef(null);
+
+  if (!node) return null;
+
+  if (node.type === 'leaf') {
+    const server = allServers.find((item) => item.id === node.serverId) || null;
+    const paneNumber = paneIndexByLeafId[node.id] || 1;
+    const isDragSource =
+      logDrag?.active &&
+      logDrag.payload?.kind === 'pane' &&
+      logDrag.payload.leafId === node.id;
+    const isDropTarget =
+      logDrag?.active &&
+      logDrag.target?.kind === 'leaf' &&
+      logDrag.target.leafId === node.id;
+    const dropZone = isDropTarget ? logDrag.target.zone : null;
+    const possibleZones = isDropTarget ? logDrag.target.possibleZones || [] : [];
+
+    return (
+      <div
+        className={`terminal-leaf${isDragSource ? ' is-drag-source' : ''}`}
+        data-log-drop-leaf={node.id}
+      >
+        <TerminalPanel
+          leafId={node.id}
+          paneNumber={paneNumber}
+          server={server}
+          isMultiPane={isMultiPane}
+          isFocused={!isMultiPane || focusedLeafId === node.id}
+          onFocusLeaf={onFocusLeaf}
+          onStart={onStartServer}
+          onStop={onStopServer}
+          onTerminalStatusChange={onTerminalStatusChange}
+          onRestartTerminal={onRestartTerminal}
+          onDetach={onDetachPane}
+          onStartDrag={onStartLogDrag}
+          pending={!!getOperation(server?.id) || server?.state === 'starting'}
+          showTools={showTools}
+          onRequestShowTools={onRequestShowTools}
+          pickerOpen={openPickerLeafId === node.id}
+          onOpenPicker={onOpenPanePicker}
+        />
+        {dropZone && possibleZones.length > 1 && (
+          <div className="terminal-drop-slots" aria-hidden="true">
+            {possibleZones.map((zoneName) => (
+              <span
+                key={zoneName}
+                className={`terminal-drop-slot is-${zoneName}${
+                  zoneName === dropZone ? ' is-active' : ''
+                }`}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const startResize = (event) => {
+    if (event.button !== 0 || !splitRef.current) return;
+    event.preventDefault();
+    const container = splitRef.current;
+    const isHorizontal = node.direction === 'horizontal';
+
+    const onPointerMove = (moveEvent) => {
+      const rect = container.getBoundingClientRect();
+      const total = isHorizontal ? rect.width : rect.height;
+      if (total <= 0) return;
+      const offset = isHorizontal
+        ? moveEvent.clientX - rect.left
+        : moveEvent.clientY - rect.top;
+      onResizeSplit?.(node.id, offset / total);
+    };
+
+    const stopResize = () => {
+      document.body.classList.remove('is-resizing-terminal');
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
+    };
+
+    document.body.classList.add('is-resizing-terminal');
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
+  };
+
+  const branchProps = {
+    paneIndexByLeafId,
+    allServers,
+    isMultiPane,
+    focusedLeafId,
+    logDrag,
+    showTools,
+    getOperation,
+    onFocusLeaf,
+    onStartServer,
+    onStopServer,
+    onTerminalStatusChange,
+    onRestartTerminal,
+    onDetachPane,
+    onStartLogDrag,
+    onResizeSplit,
+    onRequestShowTools,
+    openPickerLeafId,
+    onOpenPanePicker,
+  };
+
+  return (
+    <div ref={splitRef} className={`terminal-split is-${node.direction}`}>
+      <div className="terminal-split-pane" style={{ flex: `${node.ratio} 1 0%` }}>
+        <LogLayoutBranch node={node.first} {...branchProps} />
+      </div>
+      <div
+        role="separator"
+        aria-orientation={node.direction === 'horizontal' ? 'vertical' : 'horizontal'}
+        className={`terminal-split-divider is-${node.direction}`}
+        onPointerDown={startResize}
+        title="Glisser pour redimensionner"
+      />
+      <div className="terminal-split-pane" style={{ flex: `${1 - node.ratio} 1 0%` }}>
+        <LogLayoutBranch node={node.second} {...branchProps} />
+      </div>
+    </div>
+  );
+}
+
+function ShellLaunchMenu({
+  open,
+  point,
+  anchorRef,
+  onClose,
+  availableShells = [],
+  projects = [],
+  projectIcons = {},
+  onLaunchShell,
+}) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const dismiss = (event) => {
+      if (event.type === 'keydown') {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onCloseRef.current?.();
+        }
+        return;
+      }
+      if (
+        event.target.closest?.('[data-dropdown-container]') ||
+        anchorRef?.current?.contains(event.target)
+      ) {
+        return;
+      }
+      onCloseRef.current?.();
+    };
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('keydown', dismiss, true);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('keydown', dismiss, true);
+    };
+  }, [open, anchorRef]);
+
+  if (!open) return null;
+
+  const browseFolder = async () => {
+    onClose();
+    if (!isTauriEnv()) {
+      onLaunchShell?.({});
+      return;
+    }
+    try {
+      const { open: openDialog } = await import('@tauri-apps/plugin-dialog');
+      const selected = await openDialog({ directory: true, title: 'Choisir un dossier pour le terminal' });
+      if (typeof selected === 'string' && selected) {
+        onLaunchShell?.({ cwd: selected });
+      }
+    } catch {
+      onLaunchShell?.({});
+    }
+  };
+
+  const defaultShellId = availableShells[0]?.id || 'powershell';
+
+  return (
+    <FloatingMenu point={point} width={290} className="terminal-shell-menu">
+      <div className="terminal-shell-menu-group">
+        <span className="terminal-shell-menu-label">Terminal Windows</span>
+        {availableShells.map((shell) => (
+          <button
+            key={shell.id}
+            type="button"
+            role="menuitem"
+            className="terminal-shell-menu-item"
+            onClick={() => {
+              onLaunchShell?.({ shellId: shell.id });
+              onClose();
+            }}
+          >
+            <Terminal size={14} aria-hidden="true" />
+            <span>{shell.label}</span>
+            <small>{shell.id}</small>
+          </button>
+        ))}
+        <button
+          type="button"
+          role="menuitem"
+          className="terminal-shell-menu-item"
+          onClick={browseFolder}
+        >
+          <FolderOpen size={14} aria-hidden="true" />
+          <span>Choisir un dossier…</span>
+        </button>
+      </div>
+
+      {projects.length > 0 && (
+        <div className="terminal-shell-menu-group">
+          <span className="terminal-shell-menu-label">Ouvrir dans un projet</span>
+          {projects.slice(0, 8).map((project) => (
+            <button
+              key={project.id}
+              type="button"
+              role="menuitem"
+              className="terminal-shell-menu-item"
+              onClick={() => {
+                onLaunchShell?.({ shellId: defaultShellId, project, cwd: project.root });
+                onClose();
+              }}
+            >
+              <ProjectAvatar project={project} image={projectIcons[project.id]} small />
+              <span className="truncate">{project.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </FloatingMenu>
   );
 }
 
@@ -602,27 +940,41 @@ export default function TerminalView({
   projects = [],
   projectIcons = {},
   allServers = [],
+  availableShells = [],
   openLogIds = [],
   activeLogId = null,
-  splitLogId = null,
-  isSplitMode = false,
-  focusedPane = 1,
-  onFocusPane,
+  logLayout = null,
+  focusedLeafId = null,
+  paneNumbersByServerId = {},
+  logDrag = null,
+  onStartLogDrag,
+  onFocusLeaf,
   onOpenLogTab,
-  onSetSplitServer,
-  onToggleSplitMode,
+  onOpenWindowsTerminal,
+  onTerminalStatusChange,
+  onRestartTerminal,
+  onDetachPane,
+  onUnmergePanes,
+  onResizeSplit,
   sidebarCollapsed = false,
   onSelectTab,
 }) {
   const [showTools, setShowTools] = useState(true);
   const [showPicker, setShowPicker] = useState(false);
   const [pickerPoint, setPickerPoint] = useState(null);
+  const [panePicker, setPanePicker] = useState(null);
+  const [shellMenuPoint, setShellMenuPoint] = useState(null);
   const pickerAnchorRef = useRef(null);
+  const panePickerAnchorRef = useRef(null);
+  const shellMenuAnchorRef = useRef(null);
+  const headerShellRef = useRef(null);
   const headerAddRef = useRef(null);
   const emptyAddRef = useRef(null);
   const getOperation = useServerOperations();
 
   const openPickerFrom = (ref) => {
+    setPanePicker(null);
+    setShellMenuPoint(null);
     pickerAnchorRef.current = ref.current;
     setShowPicker((shown) => {
       const next = !shown;
@@ -634,11 +986,46 @@ export default function TerminalView({
     });
   };
 
-  const primaryServer = allServers.find((server) => server.id === activeLogId) || null;
-  const secondaryServer =
-    allServers.find((server) => server.id === splitLogId && server.id !== primaryServer?.id) ||
-    allServers.find((server) => server.id !== primaryServer?.id) ||
-    null;
+  const openShellMenuFrom = (ref) => {
+    setShowPicker(false);
+    setPanePicker(null);
+    shellMenuAnchorRef.current = ref.current;
+    setShellMenuPoint((current) => {
+      if (current) return null;
+      const rect = ref.current?.getBoundingClientRect();
+      return rect ? { x: Math.max(8, rect.right - 290), y: rect.bottom + 8 } : { x: 8, y: 8 };
+    });
+  };
+
+  const openPanePicker = (leafId, paneNumber, serverId, buttonEl) => {
+    setShowPicker(false);
+    setShellMenuPoint(null);
+    panePickerAnchorRef.current = buttonEl;
+    setPanePicker((current) => {
+      if (current?.leafId === leafId) return null;
+      const rect = buttonEl?.getBoundingClientRect();
+      return {
+        leafId,
+        paneNumber,
+        serverId,
+        point: rect ? { x: Math.max(8, rect.right - 340), y: rect.bottom + 6 } : null,
+      };
+    });
+  };
+
+  const leaves = useMemo(() => collectLeaves(logLayout), [logLayout]);
+  const isMultiPane = leaves.length > 1;
+  const paneIndexByLeafId = useMemo(() => {
+    const map = {};
+    leaves.forEach((leaf, index) => {
+      map[leaf.id] = index + 1;
+    });
+    return map;
+  }, [leaves]);
+  const usedServerIds = useMemo(() => new Set(leaves.map((leaf) => leaf.serverId)), [leaves]);
+  const activeLeaf = leaves.find((leaf) => leaf.id === focusedLeafId) || leaves[0] || null;
+  const primaryServer =
+    (activeLeaf && allServers.find((server) => server.id === activeLeaf.serverId)) || null;
 
   const handleStartServer = (server) =>
     performServerAction('start', { root: server.projectRoot }, server, { silent: true });
@@ -648,25 +1035,69 @@ export default function TerminalView({
   if (!allServers.length) {
     return (
       <div className="page logs-page">
-        <PageHeader title="Logs" icon={<SprintNavIcon name="terminal" active />} />
+        <PageHeader
+          title="Logs"
+          icon={<SprintNavIcon name="terminal" active />}
+          actions={
+            onOpenWindowsTerminal && (
+              <button
+                ref={headerShellRef}
+                type="button"
+                className="quiet-button"
+                aria-expanded={Boolean(shellMenuPoint)}
+                onClick={() => openShellMenuFrom(headerShellRef)}
+                title="Ouvrir un terminal Windows (PowerShell, CMD…)"
+              >
+                <Terminal size={14} />
+                <span>Terminal Windows</span>
+                <ChevronDown size={12} />
+              </button>
+            )
+          }
+        />
         <div className="empty-state flex-1 flex flex-col items-center justify-center gap-3">
           <PageLogo name="terminal" />
           <h2 className="text-sm font-medium">Vos consoles apparaîtront ici</h2>
           <p className="text-xs text-zinc-400">
-            Ajoutez un projet et configurez sa commande de lancement.
+            Lancez un terminal Windows interactif ou ajoutez un projet.
           </p>
-          <button type="button" className="btn" onClick={() => onSelectTab?.('projects')}>
-            Aller aux projets <ArrowRight size={14} />
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {onOpenWindowsTerminal && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => onOpenWindowsTerminal({})}
+              >
+                <Terminal size={14} /> Ouvrir un terminal Windows
+              </button>
+            )}
+            <button type="button" className="quiet-button" onClick={() => onSelectTab?.('projects')}>
+              Aller aux projets <ArrowRight size={14} />
+            </button>
+          </div>
         </div>
+        <ShellLaunchMenu
+          open={Boolean(shellMenuPoint)}
+          point={shellMenuPoint}
+          anchorRef={shellMenuAnchorRef}
+          onClose={() => setShellMenuPoint(null)}
+          availableShells={availableShells}
+          projects={projects}
+          projectIcons={projectIcons}
+          onLaunchShell={onOpenWindowsTerminal}
+        />
       </div>
     );
   }
 
+  const primaryIsPty = primaryServer?.kind === 'pty';
   const primaryLive = isServerLive(primaryServer);
   const primaryPending = !!getOperation(primaryServer?.id) || primaryServer?.state === 'starting';
   const primaryTone = serverStatusTone(primaryServer);
-  const quickPickServers = prioritizeQuickPickServers(allServers, 4);
+  const quickPickServers = prioritizeQuickPickServers(
+    allServers.filter((item) => item.kind !== 'pty'),
+    4,
+  );
 
   return (
     <div className="page logs-page">
@@ -679,7 +1110,7 @@ export default function TerminalView({
             <h1 className="page-title">Logs</h1>
           </div>
 
-          {!isSplitMode && primaryServer && (
+          {!isMultiPane && primaryServer && (
             <div className="logs-active-server" data-server-id={primaryServer.id}>
               <ProjectAvatar
                 project={primaryServer.project}
@@ -705,90 +1136,112 @@ export default function TerminalView({
                   {primaryServer.port > 0 && <span>· :{primaryServer.port}</span>}
                 </span>
               </div>
-              <button
-                type="button"
-                className={`quiet-button logs-server-action ${primaryLive ? 'is-stop' : 'is-start'}`}
-                disabled={primaryPending}
-                aria-label={`${primaryLive ? 'Arrêter' : 'Lancer'} ${primaryServer.projectName} · ${primaryServer.name}`}
-                onClick={() =>
-                  primaryLive ? handleStopServer(primaryServer) : handleStartServer(primaryServer)
-                }
-              >
-                {primaryPending ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : primaryLive ? (
-                  <Square size={12} />
-                ) : (
-                  <Play size={12} />
-                )}
-                <span>{primaryPending ? 'Patientez…' : primaryLive ? 'Arrêter' : 'Lancer'}</span>
-              </button>
+              {primaryIsPty ? (
+                <button
+                  type="button"
+                  className="quiet-button logs-server-action"
+                  onClick={() => onRestartTerminal?.(primaryServer.id)}
+                  aria-label={`Relancer ${primaryServer.projectName} · ${primaryServer.name}`}
+                >
+                  <RotateCw size={12} />
+                  <span>Relancer</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`quiet-button logs-server-action ${primaryLive ? 'is-stop' : 'is-start'}`}
+                  disabled={primaryPending}
+                  aria-label={`${primaryLive ? 'Arrêter' : 'Lancer'} ${primaryServer.projectName} · ${primaryServer.name}`}
+                  onClick={() =>
+                    primaryLive ? handleStopServer(primaryServer) : handleStartServer(primaryServer)
+                  }
+                >
+                  {primaryPending ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : primaryLive ? (
+                    <Square size={12} />
+                  ) : (
+                    <Play size={12} />
+                  )}
+                  <span>{primaryPending ? 'Patientez…' : primaryLive ? 'Arrêter' : 'Lancer'}</span>
+                </button>
+              )}
             </div>
           )}
 
-          {isSplitMode && (
+          {isMultiPane && (
             <div className="logs-split-summary">
-              <span>Vue comparée</span>
-              <span>·</span>
-              <span>2 consoles</span>
+              <span>{leaves.length} consoles</span>
+              <button
+                type="button"
+                className="quiet-button logs-unmerge-btn"
+                onClick={() => onUnmergePanes?.()}
+                title="Défusionner toutes les consoles"
+              >
+                <Ungroup size={13} />
+                <span>Défusionner</span>
+              </button>
             </div>
           )}
         </div>
 
-        {(primaryServer || sidebarCollapsed) && (
-          <div className="logs-header-actions">
-            {sidebarCollapsed && (
-              <button
-                ref={headerAddRef}
-                type="button"
-                className="quiet-button logs-header-add"
-                aria-label="Ouvrir des logs"
-                aria-expanded={showPicker}
-                title="Ouvrir une console"
-                onClick={() => openPickerFrom(headerAddRef)}
-              >
-                <Plus size={14} />
-                <span>Ouvrir</span>
-              </button>
-            )}
-            {primaryServer && (
-              <>
-                <button
-                  type="button"
-                  className="quiet-button logs-split-toggle"
-                  onClick={onToggleSplitMode}
-                  aria-pressed={isSplitMode}
-                  disabled={allServers.length < 2}
-                  title="Comparer deux flux de logs"
-                >
-                  <Columns size={14} /> {isSplitMode ? 'Une console' : 'Deux consoles'}
-                </button>
-                <button
-                  type="button"
-                  className="icon-button preview-controls-toggle"
-                  aria-expanded={showTools}
-                  aria-controls={
-                    isSplitMode ? 'terminal-controls-1 terminal-controls-2' : 'terminal-controls-1'
-                  }
-                  aria-label={showTools ? 'Replier les commandes des logs' : 'Afficher les commandes des logs'}
-                  title={showTools ? 'Replier les commandes des logs' : 'Afficher les commandes des logs'}
-                  onClick={() => setShowTools((shown) => !shown)}
-                >
-                  <SprintNavIcon name="previewControls" active />
-                  {showTools ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                </button>
-              </>
-            )}
-          </div>
-        )}
+        <div className="logs-header-actions">
+          {onOpenWindowsTerminal && (
+            <button
+              ref={headerShellRef}
+              type="button"
+              className="quiet-button logs-header-shell"
+              aria-expanded={Boolean(shellMenuPoint)}
+              onClick={() => openShellMenuFrom(headerShellRef)}
+              title="Ouvrir un terminal Windows (PowerShell, CMD…)"
+            >
+              <Terminal size={14} />
+              <span>Terminal</span>
+              <ChevronDown size={12} />
+            </button>
+          )}
+          {sidebarCollapsed && (
+            <button
+              ref={headerAddRef}
+              type="button"
+              className="quiet-button logs-header-add"
+              aria-label="Ouvrir des logs"
+              aria-expanded={showPicker}
+              title="Ouvrir une console"
+              onClick={() => openPickerFrom(headerAddRef)}
+            >
+              <Plus size={14} />
+              <span>Ouvrir</span>
+            </button>
+          )}
+          {primaryServer && !isMultiPane && (
+            <button
+              type="button"
+              className="icon-button preview-controls-toggle"
+              aria-expanded={showTools}
+              aria-controls="terminal-controls-1"
+              aria-label={showTools ? 'Replier les commandes des logs' : 'Afficher les commandes des logs'}
+              title={showTools ? 'Replier les commandes des logs' : 'Afficher les commandes des logs'}
+              onClick={() => setShowTools((shown) => !shown)}
+            >
+              <SprintNavIcon name="previewControls" active />
+              {showTools ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            </button>
+          )}
+        </div>
       </header>
 
       {!primaryServer ? (
-        <div className="logs-empty-panel">
+        <div
+          className={`logs-empty-panel${
+            logDrag?.active && logDrag.target?.kind === 'empty' ? ' is-drop-active' : ''
+          }`}
+          data-log-empty-drop="true"
+        >
           <EmptyState
             mark="terminal"
             title="Aucune console ouverte"
-            description="Les serveurs lancés apparaissent automatiquement sous Logs dans le menu latéral, ou ouvrez une console ici."
+            description="Glissez une console depuis le menu latéral ou ouvrez un serveur ci-dessous."
           >
             <button
               ref={emptyAddRef}
@@ -828,40 +1281,43 @@ export default function TerminalView({
           </EmptyState>
         </div>
       ) : (
-        <div className={`terminal-grid ${isSplitMode ? 'split' : ''}`}>
-          <TerminalPanel
-            key={primaryServer?.id || 'empty-primary'}
-            paneNumber={1}
-            server={primaryServer}
+        <div className="terminal-workspace">
+          <LogLayoutBranch
+            node={logLayout}
+            paneIndexByLeafId={paneIndexByLeafId}
             allServers={allServers}
-            otherServerId={isSplitMode ? secondaryServer?.id : null}
-            isSplitMode={isSplitMode}
-            isFocused={!isSplitMode || focusedPane === 1}
-            onFocusPane={onFocusPane}
-            onChangeServer={(id) => onOpenLogTab?.(id)}
-            onStart={handleStartServer}
-            onStop={handleStopServer}
-            pending={!!getOperation(primaryServer?.id) || primaryServer?.state === 'starting'}
+            isMultiPane={isMultiPane}
+            focusedLeafId={activeLeaf?.id || null}
+            logDrag={logDrag}
             showTools={showTools}
+            getOperation={getOperation}
+            onFocusLeaf={onFocusLeaf}
+            onStartServer={handleStartServer}
+            onStopServer={handleStopServer}
+            onTerminalStatusChange={onTerminalStatusChange}
+            onRestartTerminal={onRestartTerminal}
+            onDetachPane={onDetachPane}
+            onStartLogDrag={onStartLogDrag}
+            onResizeSplit={onResizeSplit}
             onRequestShowTools={() => setShowTools(true)}
+            openPickerLeafId={panePicker?.leafId || null}
+            onOpenPanePicker={openPanePicker}
           />
-          {isSplitMode && (
-            <TerminalPanel
-              key={secondaryServer?.id || 'empty-secondary'}
-              paneNumber={2}
-              server={secondaryServer}
-              allServers={allServers}
-              otherServerId={primaryServer?.id}
-              isSplitMode
-              isFocused={focusedPane === 2}
-              onFocusPane={onFocusPane}
-              onChangeServer={(id) => onSetSplitServer?.(id)}
-              onStart={handleStartServer}
-              onStop={handleStopServer}
-              pending={!!getOperation(secondaryServer?.id) || secondaryServer?.state === 'starting'}
-              showTools={showTools}
-              onRequestShowTools={() => setShowTools(true)}
-            />
+          {logDrag?.active && logDrag.target?.previewRect && (logDrag.target.kind === 'leaf' || logDrag.target.kind === 'root') && (
+            <div
+              className={`terminal-drop-overlay is-${logDrag.target.zone}${
+                logDrag.target.kind === 'root' ? ' is-root' : ''
+              }`}
+              style={{
+                left: `calc(${logDrag.target.previewRect.x * 100}% + 4px)`,
+                top: `calc(${logDrag.target.previewRect.y * 100}% + 4px)`,
+                width: `calc(${logDrag.target.previewRect.w * 100}% - 8px)`,
+                height: `calc(${logDrag.target.previewRect.h * 100}% - 8px)`,
+              }}
+              aria-hidden="true"
+            >
+              <span>{describeDropTarget(logDrag.target, logDrag.payload)}</span>
+            </div>
           )}
         </div>
       )}
@@ -874,12 +1330,38 @@ export default function TerminalView({
         onClose={() => setShowPicker(false)}
         projects={projects}
         projectIcons={projectIcons}
+        availableShells={availableShells}
         openIds={openLogIds}
         activeId={activeLogId}
-        splitId={splitLogId}
-        isSplitMode={isSplitMode}
+        paneNumbersByServerId={paneNumbersByServerId}
         onSelectServer={(serverId) => onOpenLogTab?.(serverId)}
+        onOpenWindowsTerminal={onOpenWindowsTerminal}
         onGoToProjects={() => onSelectTab?.('projects')}
+      />
+      <ServerPickerMenu
+        mode="pane"
+        open={Boolean(panePicker)}
+        anchorRef={panePickerAnchorRef}
+        point={panePicker?.point || null}
+        onClose={() => setPanePicker(null)}
+        projects={projects}
+        projectIcons={projectIcons}
+        activeId={panePicker?.serverId || null}
+        paneNumbersByServerId={paneNumbersByServerId}
+        paneNumber={panePicker?.paneNumber || 1}
+        disabledServerIds={usedServerIds}
+        onSelectServer={(serverId) => panePicker && onOpenLogTab?.(serverId, { leafId: panePicker.leafId })}
+        onGoToProjects={() => onSelectTab?.('projects')}
+      />
+      <ShellLaunchMenu
+        open={Boolean(shellMenuPoint)}
+        point={shellMenuPoint}
+        anchorRef={shellMenuAnchorRef}
+        onClose={() => setShellMenuPoint(null)}
+        availableShells={availableShells}
+        projects={projects}
+        projectIcons={projectIcons}
+        onLaunchShell={onOpenWindowsTerminal}
       />
     </div>
   );

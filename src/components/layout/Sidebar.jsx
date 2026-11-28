@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Settings, X } from 'lucide-react';
+import { ChevronDown, Plus, Settings, Ungroup, X } from 'lucide-react';
 
 import { NAV_ITEMS } from '../../lib/navigation';
 import { serverStatusLabel, serverStatusTone } from '../../lib/logTabs';
+import { collectLeaves } from '../../lib/logLayout';
 import ServerPickerMenu from '../ui/ServerPickerMenu';
 import ProjectAvatar from '../ui/ProjectAvatar';
 import SprintNavIcon from './SprintNavIcon';
@@ -57,8 +58,11 @@ function SidebarTreeSection({
   collapsed,
   servers = [],
   activeId = null,
-  splitId = null,
-  isSplitMode = false,
+  groups = [],
+  paneNumbersByServerId = {},
+  onStartDrag,
+  consumeDragClick,
+  onUnmerge,
   onSelectServer,
   onCloseServer,
   pickerOpen,
@@ -70,19 +74,131 @@ function SidebarTreeSection({
   closeLabelPrefix,
   itemLabelPrefix,
   showPortSubtitle = false,
+  sectionCollapsed = false,
+  onToggleSection,
 }) {
   const hasChildren = servers.length > 0;
+  const shouldShow = hasChildren && !collapsed && !sectionCollapsed;
+  const [renderList, setRenderList] = useState(shouldShow);
+  const [foldedVisual, setFoldedVisual] = useState(!shouldShow);
+
+  useEffect(() => {
+    if (!hasChildren || collapsed) {
+      setRenderList(false);
+      setFoldedVisual(true);
+      return undefined;
+    }
+    const reduced = document.documentElement.dataset.motion === 'reduce';
+    if (shouldShow) {
+      setRenderList(true);
+      if (reduced) {
+        setFoldedVisual(false);
+        return undefined;
+      }
+      setFoldedVisual(true);
+      let frame2 = 0;
+      const frame1 = requestAnimationFrame(() => {
+        frame2 = requestAnimationFrame(() => setFoldedVisual(false));
+      });
+      return () => {
+        cancelAnimationFrame(frame1);
+        cancelAnimationFrame(frame2);
+      };
+    }
+    if (reduced) {
+      setFoldedVisual(true);
+      setRenderList(false);
+      return undefined;
+    }
+    setFoldedVisual(true);
+    const timeout = setTimeout(() => setRenderList(false), 450);
+    return () => clearTimeout(timeout);
+  }, [hasChildren, collapsed, shouldShow]);
+
+  const visibleExpanded = renderList && !foldedVisual;
+  const isDraggable = typeof onStartDrag === 'function';
+  const serverById = new Map(servers.map((srv) => [srv.id, srv]));
+  const renderedGroups = isDraggable
+    ? groups
+        .map((group) => ({
+          groupServers: collectLeaves(group)
+            .map((leaf) => serverById.get(leaf.serverId))
+            .filter(Boolean),
+        }))
+        .filter((entry) => entry.groupServers.length >= 2)
+    : [];
+  const groupedServerIds = new Set(
+    renderedGroups.flatMap((entry) => entry.groupServers.map((srv) => srv.id)),
+  );
+  const standaloneServers = servers.filter((srv) => !groupedServerIds.has(srv.id));
+  const hasMergedGroup = renderedGroups.length > 0;
+
+  const renderTreeItem = (srv) => {
+    const paneNumber = paneNumbersByServerId[srv.id];
+    const isPrimary = srv.id === activeId;
+    const isInGroup = groupedServerIds.has(srv.id);
+    const isSecondary = isInGroup && Boolean(paneNumber) && !isPrimary;
+    const isSelected = isPageActive && isPrimary;
+    const isSplitSelected = isPageActive && isSecondary;
+    const tone = serverStatusTone(srv);
+    const statusText = serverStatusLabel(srv);
+    const subtitle =
+      showPortSubtitle && srv.port > 0 ? `${srv.projectName} · :${srv.port}` : srv.projectName;
+
+    return (
+      <div
+        key={srv.id}
+        role="listitem"
+        data-server-id={srv.id}
+        className={`sidebar-tree-item sidebar-${prefix}-item${isSelected ? ' is-active' : ''}${
+          isSplitSelected ? ' is-split' : ''
+        }${isInGroup ? ' is-grouped' : ''}${isDraggable ? ' is-draggable' : ''}`}
+      >
+        <button
+          type="button"
+          className={`sidebar-tree-select sidebar-${prefix}-select`}
+          aria-current={isSelected ? 'true' : undefined}
+          title={`${srv.projectName} · ${srv.name}${srv.port > 0 ? ` :${srv.port}` : ''} · ${statusText}${isDraggable ? ' · Glisser vers Logs pour placer' : ''}`}
+          onPointerDown={
+            isDraggable ? (event) => onStartDrag({ kind: 'server', server: srv }, event) : undefined
+          }
+          onClick={() => {
+            if (consumeDragClick?.()) return;
+            onSelectServer?.(srv.id);
+          }}
+        >
+          <span className="sidebar-tree-avatar">
+            <ProjectAvatar project={srv.project} image={srv.icon} small />
+            <span className={`server-avatar-status is-${tone}`} />
+          </span>
+          <span className="sidebar-tree-copy">
+            <span className="sidebar-tree-name">{srv.name}</span>
+            <span className="sidebar-tree-project">{subtitle}</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-tree-close sidebar-${prefix}-close`}
+          aria-label={`${closeLabelPrefix} ${srv.projectName} · ${srv.name}`}
+          title="Fermer cet onglet"
+          onClick={() => onCloseServer?.(srv.id)}
+        >
+          <X size={12} />
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div
       className={`sidebar-tree-group sidebar-${prefix}-group${collapsed ? ' is-collapsed' : ''}${
-        hasChildren ? ' has-children' : ''
+        visibleExpanded ? ' has-children' : ''
       }`}
     >
       <div
         className={`sidebar-tree-parent sidebar-${prefix}-parent${
           isPageActive ? ' is-active-page' : ''
-        }${hasChildren ? ' has-children' : ''}`}
+        }${visibleExpanded ? ' has-children' : ''}`}
       >
         <NavButton
           item={item}
@@ -91,6 +207,33 @@ function SidebarTreeSection({
           collapsed={collapsed}
           shortcut={item.key}
         />
+        {!collapsed && hasMergedGroup && (
+          <button
+            type="button"
+            className="sidebar-tree-add sidebar-unmerge-btn"
+            aria-label="Défusionner les consoles"
+            title="Défusionner les consoles"
+            onClick={() => onUnmerge?.()}
+          >
+            <Ungroup size={13} strokeWidth={2.1} />
+          </button>
+        )}
+        {!collapsed && hasChildren && (
+          <button
+            type="button"
+            className="sidebar-tree-add sidebar-tree-toggle"
+            aria-label={sectionCollapsed ? `Déplier ${item.label}` : `Replier ${item.label}`}
+            aria-expanded={!sectionCollapsed}
+            title={
+              sectionCollapsed
+                ? `Afficher la liste (${servers.length})`
+                : `Masquer la liste (${servers.length})`
+            }
+            onClick={onToggleSection}
+          >
+            <ChevronDown size={14} strokeWidth={2.2} />
+          </button>
+        )}
         {!collapsed && (
           <button
             ref={addButtonRef}
@@ -106,65 +249,35 @@ function SidebarTreeSection({
         )}
       </div>
 
-      {hasChildren && !collapsed && (
-        <div className={`sidebar-tree-list sidebar-${prefix}-tree`} role="list" aria-label={treeLabel}>
-          {servers.map((srv) => {
-            const isPrimary = srv.id === activeId;
-            const isSecondary = isSplitMode && srv.id === splitId;
-            const isSelected = isPageActive && isPrimary;
-            const isSplitSelected = isPageActive && isSecondary;
-            const tone = serverStatusTone(srv);
-            const statusText = serverStatusLabel(srv);
-            const subtitle =
-              showPortSubtitle && srv.port > 0
-                ? `${srv.projectName} · :${srv.port}`
-                : srv.projectName;
-
-            return (
-              <div
-                key={srv.id}
-                role="listitem"
-                data-server-id={srv.id}
-                className={`sidebar-tree-item sidebar-${prefix}-item${isSelected ? ' is-active' : ''}${
-                  isSplitSelected ? ' is-split' : ''
-                }`}
-              >
-                <button
-                  type="button"
-                  className={`sidebar-tree-select sidebar-${prefix}-select`}
-                  aria-current={isSelected ? 'true' : undefined}
-                  title={`${srv.projectName} · ${srv.name}${srv.port > 0 ? ` :${srv.port}` : ''} · ${statusText}`}
-                  onClick={() => onSelectServer?.(srv.id)}
-                >
-                  <span className="sidebar-tree-avatar">
-                    <ProjectAvatar project={srv.project} image={srv.icon} small />
-                    <span className={`server-avatar-status is-${tone}`} />
-                  </span>
-                  <span className="sidebar-tree-copy">
-                    <span className="sidebar-tree-name">{srv.name}</span>
-                    <span className="sidebar-tree-project">{subtitle}</span>
-                  </span>
-                  {isSplitMode && (isPrimary || isSecondary) && (
-                    <span
-                      className="sidebar-tree-pane-badge"
-                      title={isPrimary ? 'Console 1' : 'Console 2'}
-                    >
-                      {isPrimary ? '1' : '2'}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className={`sidebar-tree-close sidebar-${prefix}-close`}
-                  aria-label={`${closeLabelPrefix} ${srv.projectName} · ${srv.name}`}
-                  title="Fermer cet onglet"
-                  onClick={() => onCloseServer?.(srv.id)}
-                >
-                  <X size={12} />
-                </button>
-              </div>
-            );
-          })}
+      {renderList && !collapsed && (
+        <div
+          className={`sidebar-tree-drawer${foldedVisual ? ' is-folded' : ''}`}
+          aria-hidden={foldedVisual}
+          inert={foldedVisual ? true : undefined}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && foldedVisual) {
+              setRenderList(false);
+            }
+          }}
+        >
+          <div className="sidebar-tree-drawer-inner">
+            <div className={`sidebar-tree-list sidebar-${prefix}-tree`} role="list" aria-label={treeLabel}>
+              {renderedGroups.map((entry, idx) => {
+                const isGroupActive =
+                  isPageActive && entry.groupServers.some((srv) => srv.id === activeId);
+                return (
+                  <div
+                    key={entry.groupServers.map((srv) => srv.id).join('+') || idx}
+                    className={`sidebar-merged-case${isGroupActive ? ' is-active' : ''}`}
+                    aria-label="Consoles fusionnées"
+                  >
+                    {entry.groupServers.map(renderTreeItem)}
+                  </div>
+                );
+              })}
+              {standaloneServers.map(renderTreeItem)}
+            </div>
+          </div>
         </div>
       )}
 
@@ -175,8 +288,9 @@ function SidebarTreeSection({
           aria-label={treeLabel}
         >
           {servers.map((srv) => {
+            const paneNumber = paneNumbersByServerId[srv.id];
             const isPrimary = srv.id === activeId;
-            const isSecondary = isSplitMode && srv.id === splitId;
+            const isSecondary = hasMergedGroup && Boolean(paneNumber) && !isPrimary;
             const isSelected = isPageActive && isPrimary;
             const isSplitSelected = isPageActive && isSecondary;
             const tone = serverStatusTone(srv);
@@ -194,7 +308,15 @@ function SidebarTreeSection({
                 aria-label={`${itemLabelPrefix} · ${srv.projectName} · ${srv.name}`}
                 aria-current={isSelected ? 'true' : undefined}
                 title={`${srv.projectName} · ${srv.name}${srv.port > 0 ? ` :${srv.port}` : ''} · ${statusText}`}
-                onClick={() => onSelectServer?.(srv.id)}
+                onPointerDown={
+                  isDraggable
+                    ? (event) => onStartDrag({ kind: 'server', server: srv }, event)
+                    : undefined
+                }
+                onClick={() => {
+                  if (consumeDragClick?.()) return;
+                  onSelectServer?.(srv.id);
+                }}
               >
                 <span className="sidebar-tree-avatar">
                   <ProjectAvatar project={srv.project} image={srv.icon} small />
@@ -218,13 +340,18 @@ export default function Sidebar({
   onToggleCollapsed,
   projects = [],
   projectIcons = {},
+  availableShells = [],
   openLogIds = [],
   openLogServers = [],
   activeLogId = null,
-  splitLogId = null,
-  isLogSplitMode = false,
+  logGroups = [],
+  logPaneNumbersByServerId = {},
+  onStartLogDrag,
+  consumeLogDragClick,
+  onUnmergeLogPanes,
   onOpenLogTab,
   onCloseLogTab,
+  onOpenWindowsTerminal,
   openPreviewIds = [],
   openPreviewServers = [],
   activePreviewId = null,
@@ -233,8 +360,28 @@ export default function Sidebar({
 }) {
   const [pickerMode, setPickerMode] = useState(null);
   const [pickerPoint, setPickerPoint] = useState(null);
+  const [treeCollapsed, setTreeCollapsed] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('sprint_sidebar_trees_collapsed') || '{}');
+      return { preview: Boolean(saved?.preview), log: Boolean(saved?.log) };
+    } catch {
+      return { preview: false, log: false };
+    }
+  });
   const addLogButtonRef = useRef(null);
   const addPreviewButtonRef = useRef(null);
+
+  const toggleTreeSection = (key) => {
+    setTreeCollapsed((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('sprint_sidebar_trees_collapsed', JSON.stringify(next));
+      } catch {
+        /* Ignore storage quota errors. */
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (collapsed && pickerMode) setPickerMode(null);
@@ -285,6 +432,8 @@ export default function Sidebar({
                   closeLabelPrefix="Fermer l’aperçu"
                   itemLabelPrefix="Aperçu web"
                   showPortSubtitle
+                  sectionCollapsed={treeCollapsed.preview}
+                  onToggleSection={() => toggleTreeSection('preview')}
                 />
               );
             }
@@ -300,8 +449,11 @@ export default function Sidebar({
                   collapsed={collapsed}
                   servers={withIcons(openLogServers)}
                   activeId={activeLogId}
-                  splitId={splitLogId}
-                  isSplitMode={isLogSplitMode}
+                  groups={logGroups}
+                  paneNumbersByServerId={logPaneNumbersByServerId}
+                  onStartDrag={onStartLogDrag}
+                  consumeDragClick={consumeLogDragClick}
+                  onUnmerge={onUnmergeLogPanes}
                   onSelectServer={(id) => onOpenLogTab?.(id, { navigate: true })}
                   onCloseServer={onCloseLogTab}
                   pickerOpen={pickerMode === 'logs'}
@@ -312,6 +464,8 @@ export default function Sidebar({
                   treeLabel="Consoles ouvertes"
                   closeLabelPrefix="Fermer les logs"
                   itemLabelPrefix="Logs"
+                  sectionCollapsed={treeCollapsed.log}
+                  onToggleSection={() => toggleTreeSection('log')}
                 />
               );
             }
@@ -338,15 +492,16 @@ export default function Sidebar({
         onClose={() => setPickerMode(null)}
         projects={projects}
         projectIcons={projectIcons}
+        availableShells={availableShells}
         openIds={pickerMode === 'preview' ? openPreviewIds : openLogIds}
         activeId={pickerMode === 'preview' ? activePreviewId : activeLogId}
-        splitId={pickerMode === 'logs' ? splitLogId : null}
-        isSplitMode={pickerMode === 'logs' ? isLogSplitMode : false}
+        paneNumbersByServerId={pickerMode === 'logs' ? logPaneNumbersByServerId : {}}
         onSelectServer={(serverId) =>
           pickerMode === 'preview'
             ? onOpenPreviewTab?.(serverId, { navigate: true })
             : onOpenLogTab?.(serverId, { navigate: true })
         }
+        onOpenWindowsTerminal={pickerMode === 'logs' ? onOpenWindowsTerminal : undefined}
         onGoToProjects={() => setActiveTab('projects')}
       />
 

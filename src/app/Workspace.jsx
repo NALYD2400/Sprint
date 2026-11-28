@@ -5,6 +5,7 @@ import TerminalView from '../screens/terminal/TerminalView';
 import BrowserView from '../screens/preview/BrowserView';
 import SettingsView from '../screens/settings/SettingsView';
 import ErrorBoundary from '../components/ui/ErrorBoundary';
+import SprintLoader from '../components/ui/SprintLoader';
 
 export default function WorkspaceMain({ shell }) {
   const {
@@ -30,18 +31,23 @@ export default function WorkspaceMain({ shell }) {
     openPreviewServers,
     activePreviewId,
     openPreviewTab,
-    allServers,
+    allConsoleItems,
+    availableShells,
     openLogIds,
-    openLogServers,
     activeLogId,
-    splitLogId,
-    isLogSplitMode,
-    focusedLogPane,
-    setFocusedLogPane,
+    logLayout,
+    focusedLeafId,
+    logPaneNumbersByServerId,
+    logDrag,
+    startLogDrag,
+    focusLogLeaf,
     openLogTab,
-    closeLogTab,
-    setSplitLogServer,
-    toggleLogSplitMode,
+    openWindowsTerminal,
+    updateTerminalSessionStatus,
+    restartWindowsTerminal,
+    detachLogPane,
+    unmergeLogPanes,
+    resizeLogSplit,
     setEnvModalRoot,
     setEditProjectTarget,
     setServerForm,
@@ -57,8 +63,8 @@ export default function WorkspaceMain({ shell }) {
     >
       <ErrorBoundary resetKey={`${activeTab}:logo`} icon={activeTab}>
         {loading ? (
-          <div className="h-full flex items-center justify-center text-sm text-zinc-500" role="status">
-            Chargement de vos projets…
+          <div className="h-full flex items-center justify-center">
+            <SprintLoader label="Chargement" detail="Préparation de vos projets…" />
           </div>
         ) : (
           <div key={activeTab} className="page-enter">
@@ -86,6 +92,9 @@ export default function WorkspaceMain({ shell }) {
                 favoriteProjectIds={prefs.favoriteProjectIds}
                 onToggleFavorite={toggleFavoriteProject}
                 onOpenTerminal={handleOpenTerminal}
+                onOpenTerminalFolder={(project) =>
+                  openWindowsTerminal({ project, cwd: project.root })
+                }
                 onOpenBrowser={handleOpenBrowser}
                 onOpenEnvModal={(root) => setEnvModalRoot(root)}
                 onAddProject={() => setIsAddModalOpen(true)}
@@ -120,18 +129,23 @@ export default function WorkspaceMain({ shell }) {
               <TerminalView
                 projects={projects}
                 projectIcons={projectIcons}
-                allServers={allServers}
+                allServers={allConsoleItems}
+                availableShells={availableShells}
                 openLogIds={openLogIds}
-                openLogServers={openLogServers}
                 activeLogId={activeLogId}
-                splitLogId={splitLogId}
-                isSplitMode={isLogSplitMode}
-                focusedPane={focusedLogPane}
-                onFocusPane={setFocusedLogPane}
-                onOpenLogTab={(id) => openLogTab(id, { navigate: false })}
-                onCloseLogTab={closeLogTab}
-                onSetSplitServer={setSplitLogServer}
-                onToggleSplitMode={toggleLogSplitMode}
+                logLayout={logLayout}
+                focusedLeafId={focusedLeafId}
+                paneNumbersByServerId={logPaneNumbersByServerId}
+                logDrag={logDrag}
+                onStartLogDrag={startLogDrag}
+                onFocusLeaf={focusLogLeaf}
+                onOpenLogTab={(id, opts) => openLogTab(id, { navigate: false, ...opts })}
+                onOpenWindowsTerminal={openWindowsTerminal}
+                onTerminalStatusChange={updateTerminalSessionStatus}
+                onRestartTerminal={restartWindowsTerminal}
+                onDetachPane={detachLogPane}
+                onUnmergePanes={unmergeLogPanes}
+                onResizeSplit={resizeLogSplit}
                 sidebarCollapsed={prefs.sidebarCollapsed}
                 onSelectTab={setActiveTab}
               />

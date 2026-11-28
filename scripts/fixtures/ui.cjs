@@ -70,6 +70,7 @@ mockIPC((cmd, args) => {
   }
   if (cmd === 'get_project_icons_cmd') return window.__projectIcons || {};
   if (cmd === 'get_ports_cmd') { if (window.__failPorts) throw new Error('Scan indisponible'); return window.__ports; }
+  if (cmd === 'get_process_icons_cmd') return window.__processIcons || {};
   if (cmd === 'ping_port_cmd') return window.__portOnline !== false;
   if (cmd === 'start_server_cmd' && window.__failStart) throw new Error('Commande de lancement invalide');
   if (cmd === 'stop_server_cmd' && window.__failStop) throw new Error('Test: arrêt impossible');

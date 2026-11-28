@@ -55,8 +55,11 @@ const { entry, projects } = require('./fixtures/ui.cjs');
     await page.locator('.sidebar-log-add').click();
     await page.locator('.logs-picker-menu').getByRole('button', { name: /Serveur arrêté/ }).click();
     await page.locator('.logs-active-server[data-server-id="server3"]').waitFor();
-    check(await page.getByRole('button', { name: 'Lancer le serveur · Console 1', exact: true }).isDisabled(),
-      'operation remains protected when navigating to logs');
+    check(
+      (await page.locator('.logs-active-server .logs-server-action').isDisabled()) &&
+      (await page.locator('.sprint-loader').isVisible()),
+      'operation remains protected when navigating to logs'
+    );
     await page.evaluate(() => { window.__holdStart = false; window.__resolveStart(); });
     await page.getByRole('button', { name: 'Lancer le serveur · Console 1', exact: true }).waitFor({ state: 'visible' });
     await page.keyboard.press('Control+2');

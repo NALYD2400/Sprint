@@ -1,8 +1,6 @@
 const OPEN_KEY = 'sprint_logs_open_tabs';
 const DISMISSED_KEY = 'sprint_logs_dismissed_tabs';
 const ACTIVE_KEY = 'sprint_logs_active_tab';
-const SPLIT_KEY = 'sprint_logs_split_tab';
-const SPLIT_MODE_KEY = 'sprint_logs_split_mode';
 
 function readJson(key, fallback) {
   try {
@@ -46,23 +44,6 @@ export function readActiveLogId() {
 
 export function saveActiveLogId(id) {
   writeJson(ACTIVE_KEY, id || null);
-}
-
-export function readSplitLogId() {
-  const saved = readJson(SPLIT_KEY, null);
-  return typeof saved === 'string' ? saved : null;
-}
-
-export function saveSplitLogId(id) {
-  writeJson(SPLIT_KEY, id || null);
-}
-
-export function readLogSplitMode() {
-  return readJson(SPLIT_MODE_KEY, false) === true;
-}
-
-export function saveLogSplitMode(enabled) {
-  writeJson(SPLIT_MODE_KEY, !!enabled);
 }
 
 export function isServerLive(server) {

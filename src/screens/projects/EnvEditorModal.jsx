@@ -17,6 +17,7 @@ import {
   FilePlus,
 } from 'lucide-react';
 import Modal from '../../components/ui/Modal';
+import SprintLoader from '../../components/ui/SprintLoader';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import SprintNavIcon from '../../components/layout/SprintNavIcon';
 import { triggerToast } from '../../lib/toastBus';
@@ -373,8 +374,8 @@ export default function EnvEditorModal({ isOpen, onClose, projectRoot }) {
           {/* Editor Workspace */}
           <div className="relative">
             {loading ? (
-              <div className="h-64 flex items-center justify-center text-xs text-zinc-500 font-mono">
-                Chargement de {selectedFile}...
+              <div className="h-64 flex items-center justify-center">
+                <SprintLoader compact label="Chargement" detail={selectedFile} />
               </div>
             ) : viewMode === 'raw' ? (
               showSecrets ? (
