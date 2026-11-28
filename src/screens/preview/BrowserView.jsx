@@ -32,7 +32,12 @@ import Modal from '../../components/ui/Modal';
 import ProjectAvatar from '../../components/ui/ProjectAvatar';
 import LogContent from '../../components/ui/LogContent';
 import ServerPickerMenu from '../../components/ui/ServerPickerMenu';
-import { isServerLive, serverStatusLabel, serverStatusTone } from '../../lib/logTabs';
+import {
+  isServerLive,
+  prioritizeQuickPickServers,
+  serverStatusLabel,
+  serverStatusTone,
+} from '../../lib/logTabs';
 
 const DEVICES = [
   ['desktop', 'Ordinateur', Monitor],
@@ -47,7 +52,6 @@ export default function BrowserView({
   projectIcons = {},
   servers = [],
   openPreviewIds = [],
-  openPreviewServers = [],
   activeServerId = null,
   browserTarget = { serverId: null, url: null, seq: 0 },
   onOpenPreviewTab,
@@ -392,7 +396,7 @@ export default function BrowserView({
             <Plus size={14} /> Choisir un projet
           </button>
           <div className="logs-quick-picks" aria-label="Accès rapide aux aperçus">
-            {servers.slice(0, 4).map((srv) => {
+            {prioritizeQuickPickServers(servers, 4).map((srv) => {
               const tone = serverStatusTone(srv);
               return (
                 <button
@@ -519,7 +523,7 @@ export default function BrowserView({
         </div>
 
         <div className="preview-header-actions">
-          {(sidebarCollapsed || !openPreviewServers.length) && servers.length > 0 && (
+          {sidebarCollapsed && servers.length > 0 && (
             <button
               ref={headerAddRef}
               type="button"

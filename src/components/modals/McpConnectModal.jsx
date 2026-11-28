@@ -3,13 +3,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { X } from 'lucide-react';
 import Modal from '../ui/Modal';
 import { triggerToast } from '../../lib/toastBus';
-import { MCP_CLIENTS } from '../../lib/mcpSnippets';
+import { universalMcpSnippet } from '../../lib/mcpSnippets';
 import McpMark from '../ui/McpMark';
 
 export { McpMark };
 
 export default function McpConnectModal({ isOpen, onClose }) {
-  const [clientId, setClientId] = useState('claude');
   const [serverPath, setServerPath] = useState(null);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef(null);
@@ -18,7 +17,6 @@ export default function McpConnectModal({ isOpen, onClose }) {
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    setClientId('claude');
     setCopied(false);
     setServerPath(null);
     let cancelled = false;
@@ -34,19 +32,12 @@ export default function McpConnectModal({ isOpen, onClose }) {
     };
   }, [isOpen]);
 
-  const client = MCP_CLIENTS.find((item) => item.id === clientId) || MCP_CLIENTS[0];
-  const snippet = serverPath ? client.snippet(serverPath) : '';
+  const snippet = serverPath ? universalMcpSnippet(serverPath) : '';
   const snippetText = serverPath
     ? snippet
     : serverPath === ''
       ? 'Le fichier mcp/server.mjs est introuvable.'
       : 'Recherche du serveur local…';
-
-  const selectClient = (id) => {
-    setClientId(id);
-    setCopied(false);
-    clearTimeout(copiedTimer.current);
-  };
 
   const copy = async () => {
     if (!snippet) return;
@@ -70,20 +61,8 @@ export default function McpConnectModal({ isOpen, onClose }) {
             <X size={16} />
           </button>
         </div>
-        <div className="segmented-control" role="group" aria-label="Outil d’IA">
-          {MCP_CLIENTS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={item.id === client.id}
-              onClick={() => selectClient(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <p className="mcp-connect-hint">{client.hint}</p>
-        <pre className="mcp-connect-snippet" aria-label="Commande à copier">{snippetText}</pre>
+        <p className="mcp-connect-hint">Configuration MCP universelle à coller dans votre outil d’IA.</p>
+        <pre className="mcp-connect-snippet" aria-label="Configuration à copier">{snippetText}</pre>
         <div className="mcp-connect-actions">
           <button type="button" className="btn mcp-connect-copy" onClick={copy} disabled={!snippet} aria-live="polite">
             {copied ? 'Copié' : 'Copier'}

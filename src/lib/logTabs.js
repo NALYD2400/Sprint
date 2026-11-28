@@ -83,6 +83,15 @@ export function serverStatusLabel(server, pending = false) {
   return 'Arrêté';
 }
 
+export function prioritizeQuickPickServers(servers, limit = 4) {
+  const rank = (server) => {
+    if (isServerLive(server)) return 0;
+    if (server?.state === 'error' || server?.lastExitReason) return 1;
+    return 2;
+  };
+  return [...servers].sort((a, b) => rank(a) - rank(b)).slice(0, limit);
+}
+
 export function syncLogTabs(openIds, servers, dismissed) {
   const available = new Set(servers.map((server) => server.id));
   const result = openIds.filter((id) => available.has(id));

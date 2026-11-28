@@ -4,7 +4,8 @@
   min-height: 480px;
   display: flex;
   flex-direction: column;
-  max-width: 72rem;
+  width: 100%;
+  max-width: none;
   padding-bottom: 0;
 }
 .preview-toolbar {

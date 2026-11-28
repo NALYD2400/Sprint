@@ -350,6 +350,7 @@
   width: 100%;
   aspect-ratio: 710 / 178;
   min-height: 128px;
+  max-height: 260px;
 }
 .chart-canvas > svg {
   position: absolute;

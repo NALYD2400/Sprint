@@ -343,7 +343,7 @@ export default function PortsView({ projects = [], projectIcons = {} }) {
                     <td className="port-process">
                       <div className="port-identity">
                         {match ? <ProjectAvatar project={match.project} image={projectIcons[match.project.id]} small />
-                          : <span className="port-category-icon"><CategoryIcon size={15} /></span>}
+                          : <span className="port-category-icon"><CategoryIcon size={19} /></span>}
                         <div className="port-identity-text">
                           <span className="port-process-title" title={match?.projectName || entry.process_name}>{match?.projectName || entry.process_name || 'Processus inconnu'}</span>
                           <span className="port-detail" title={match ? match.serverName + ' · ' + entry.process_name : category === 'windows' ? 'Processus Windows identifié' : 'Application ou service non associé à un projet'}>

@@ -27,7 +27,12 @@ import { triggerToast } from '../../lib/toastBus';
 import LogContent from '../../components/ui/LogContent';
 import ProjectAvatar from '../../components/ui/ProjectAvatar';
 import ServerPickerMenu from '../../components/ui/ServerPickerMenu';
-import { isServerLive, serverStatusLabel, serverStatusTone } from '../../lib/logTabs';
+import {
+  isServerLive,
+  prioritizeQuickPickServers,
+  serverStatusLabel,
+  serverStatusTone,
+} from '../../lib/logTabs';
 
 // Nombre max de lignes rendues dans le DOM (fenêtre glissante)
 const MAX_RENDERED_LINES = 500;
@@ -598,7 +603,6 @@ export default function TerminalView({
   projectIcons = {},
   allServers = [],
   openLogIds = [],
-  openLogServers = [],
   activeLogId = null,
   splitLogId = null,
   isSplitMode = false,
@@ -662,6 +666,7 @@ export default function TerminalView({
   const primaryLive = isServerLive(primaryServer);
   const primaryPending = !!getOperation(primaryServer?.id) || primaryServer?.state === 'starting';
   const primaryTone = serverStatusTone(primaryServer);
+  const quickPickServers = prioritizeQuickPickServers(allServers, 4);
 
   return (
     <div className="page logs-page">
@@ -730,48 +735,52 @@ export default function TerminalView({
           )}
         </div>
 
-        <div className="logs-header-actions">
-          {(sidebarCollapsed || !openLogServers.length) && (
-            <button
-              ref={headerAddRef}
-              type="button"
-              className="quiet-button logs-header-add"
-              aria-label="Ouvrir des logs"
-              aria-expanded={showPicker}
-              title="Ouvrir une console"
-              onClick={() => openPickerFrom(headerAddRef)}
-            >
-              <Plus size={14} />
-              <span>Ouvrir</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="quiet-button logs-split-toggle"
-            onClick={onToggleSplitMode}
-            aria-pressed={isSplitMode}
-            disabled={allServers.length < 2 || (!isSplitMode && !primaryServer)}
-            title="Comparer deux flux de logs"
-          >
-            <Columns size={14} /> {isSplitMode ? 'Une console' : 'Deux consoles'}
-          </button>
-          {primaryServer && (
-            <button
-              type="button"
-              className="icon-button preview-controls-toggle"
-              aria-expanded={showTools}
-              aria-controls={
-                isSplitMode ? 'terminal-controls-1 terminal-controls-2' : 'terminal-controls-1'
-              }
-              aria-label={showTools ? 'Replier les commandes des logs' : 'Afficher les commandes des logs'}
-              title={showTools ? 'Replier les commandes des logs' : 'Afficher les commandes des logs'}
-              onClick={() => setShowTools((shown) => !shown)}
-            >
-              <SprintNavIcon name="previewControls" active />
-              {showTools ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-            </button>
-          )}
-        </div>
+        {(primaryServer || sidebarCollapsed) && (
+          <div className="logs-header-actions">
+            {sidebarCollapsed && (
+              <button
+                ref={headerAddRef}
+                type="button"
+                className="quiet-button logs-header-add"
+                aria-label="Ouvrir des logs"
+                aria-expanded={showPicker}
+                title="Ouvrir une console"
+                onClick={() => openPickerFrom(headerAddRef)}
+              >
+                <Plus size={14} />
+                <span>Ouvrir</span>
+              </button>
+            )}
+            {primaryServer && (
+              <>
+                <button
+                  type="button"
+                  className="quiet-button logs-split-toggle"
+                  onClick={onToggleSplitMode}
+                  aria-pressed={isSplitMode}
+                  disabled={allServers.length < 2}
+                  title="Comparer deux flux de logs"
+                >
+                  <Columns size={14} /> {isSplitMode ? 'Une console' : 'Deux consoles'}
+                </button>
+                <button
+                  type="button"
+                  className="icon-button preview-controls-toggle"
+                  aria-expanded={showTools}
+                  aria-controls={
+                    isSplitMode ? 'terminal-controls-1 terminal-controls-2' : 'terminal-controls-1'
+                  }
+                  aria-label={showTools ? 'Replier les commandes des logs' : 'Afficher les commandes des logs'}
+                  title={showTools ? 'Replier les commandes des logs' : 'Afficher les commandes des logs'}
+                  onClick={() => setShowTools((shown) => !shown)}
+                >
+                  <SprintNavIcon name="previewControls" active />
+                  {showTools ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </header>
 
       {!primaryServer ? (
@@ -790,7 +799,7 @@ export default function TerminalView({
               <Plus size={14} /> Ouvrir des logs
             </button>
             <div className="logs-quick-picks" aria-label="Accès rapide aux serveurs">
-              {allServers.slice(0, 4).map((srv) => {
+              {quickPickServers.map((srv) => {
                 const tone = serverStatusTone(srv);
                 return (
                   <button
@@ -806,7 +815,10 @@ export default function TerminalView({
                     />
                     <span className="logs-quick-pick-copy">
                       <strong>{srv.name}</strong>
-                      <small>{srv.projectName}</small>
+                      <small>
+                        {srv.projectName}
+                        {srv.port > 0 ? ` · :${srv.port}` : ''}
+                      </small>
                     </span>
                     <span className={`server-dot is-${tone}${tone === 'running' ? ' running' : ''}`} />
                   </button>

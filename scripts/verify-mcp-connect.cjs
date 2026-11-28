@@ -1,12 +1,17 @@
-const fs = require('node:fs');
-const path = require('node:path');
 const { mcpServerPath } = require('./fixtures/ui.cjs');
 
-const EXPECTED = {
-  claude: `claude mcp add --transport stdio --scope user sprint -- node "${mcpServerPath}"`,
-  cursor: `{ "mcpServers": { "sprint": { "command": "node", "args": [${JSON.stringify(mcpServerPath)}] } } }`,
-  codex: `[mcp_servers.sprint]\ncommand = "node"\nargs = ['${mcpServerPath}']`,
-};
+const EXPECTED_UNIVERSAL = JSON.stringify(
+  {
+    mcpServers: {
+      sprint: {
+        command: 'node',
+        args: [String(mcpServerPath)],
+      },
+    },
+  },
+  null,
+  2,
+);
 
 async function verifyMcpConnect(page, check) {
   const nav = page.getByRole('navigation', { name: 'Sections des paramètres' });
@@ -30,68 +35,16 @@ async function verifyMcpConnect(page, check) {
   );
 
   await mcpButton.click();
-  const dialog = page.getByRole('dialog', { name: 'MCP', exact: true });
-  await dialog.waitFor();
-  check(await dialog.locator('.mcp-mark-lg img').evaluate(async (node) => {
-    if (node.decode) await node.decode();
-    return node.naturalWidth > 0;
-  }), 'modal leads with the mascot');
-  check(await dialog.getByRole('heading', { name: 'MCP', exact: true }).isVisible(), 'modal title is MCP');
+  await page.getByRole('button', { name: 'Copié', exact: true }).waitFor();
+  check((await page.getByRole('dialog').count()) === 0, 'mcp click copies directly without modal');
   check(
-    await dialog.getByRole('button', { name: 'Claude Code', exact: true }).getAttribute('aria-pressed') === 'true',
-    'claude code is selected by default',
+    (await page.evaluate(() => window.__clipboard)) === EXPECTED_UNIVERSAL,
+    'mcp button copies the universal mcpServers JSON config',
   );
-
-  const readSnippet = () => dialog.locator('.mcp-connect-snippet').evaluate((node) => node.textContent);
-  await page.waitForFunction(
-    (text) => document.querySelector('.mcp-connect-snippet')?.textContent === text,
-    EXPECTED.claude,
-  );
-  check((await readSnippet()) === EXPECTED.claude, 'claude snippet is the local stdio command');
-  check(
-    await dialog.getByText('À lancer une fois dans un terminal.', { exact: true }).isVisible(),
-    'claude snippet is labeled as a terminal command',
-  );
-
-  await dialog.getByRole('button', { name: 'Copier', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Copié', exact: true }).waitFor();
-  check(
-    (await page.evaluate(() => window.__clipboard)) === EXPECTED.claude,
-    'copy writes the claude command',
-  );
-
-  await dialog.getByRole('button', { name: 'Cursor', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Copier', exact: true }).waitFor();
-  check((await readSnippet()) === EXPECTED.cursor, 'cursor snippet is the mcp.json server entry');
-  check(
-    await dialog.getByText('À coller dans les réglages MCP de Cursor.', { exact: true }).isVisible(),
-    'cursor snippet is labeled for mcp settings',
-  );
-
-  await dialog.getByRole('button', { name: 'Codex', exact: true }).click();
-  check((await readSnippet()) === EXPECTED.codex, 'codex snippet is the stdio config.toml table');
-  check(
-    await dialog.getByText('À coller dans ~/.codex/config.toml.', { exact: true }).isVisible(),
-    'codex snippet is labeled for config.toml',
-  );
-  await dialog.getByRole('button', { name: 'Copier', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Copié', exact: true }).waitFor();
-  check(
-    (await page.evaluate(() => window.__clipboard)) === EXPECTED.codex,
-    'copy writes the codex snippet',
-  );
-
-  await dialog.getByRole('button', { name: 'Claude Code', exact: true }).click();
-  check((await readSnippet()) === EXPECTED.claude, 'switching back restores the claude command');
-
-  fs.mkdirSync(path.resolve('test-results'), { recursive: true });
-  await page.screenshot({ path: path.resolve('test-results', 'mcp-connect.png') });
-  await dialog.getByRole('button', { name: 'Fermer', exact: true }).click();
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
   check(await page.getByRole('button', { name: 'Mises à jour', exact: true }).isVisible(), 'about actions stay available');
 }
 
-module.exports = { verifyMcpConnect, EXPECTED, mcpServerPath };
+module.exports = { verifyMcpConnect, EXPECTED: EXPECTED_UNIVERSAL, mcpServerPath };
 
 if (require.main === module) {
   const { chromium } = require('playwright');

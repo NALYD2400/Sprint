@@ -536,7 +536,8 @@ select optgroup {
 /* ---------- Nouvelles primitives ---------- */
 @layer components {
   .page {
-    max-width: 64rem;
+    width: 100%;
+    max-width: none;
     margin: 0 auto;
     padding-bottom: 3rem;
   }
@@ -551,7 +552,7 @@ select optgroup {
     line-height: 1.5;
     color: var(--color-zinc-400);
     margin-top: 4px;
-    max-width: 44rem;
+    max-width: none;
   }
 
   .btn {

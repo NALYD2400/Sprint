@@ -316,7 +316,7 @@ export default function ProjectsView({
     0
   );
   return (
-    <div className="projects-page select-none pb-12 max-w-4xl mx-auto">
+    <div className="projects-page select-none pb-12">
       {/* En-tête */}
       <div className="page-header flex flex-wrap items-center justify-between gap-4 mb-5">
         <div className="page-header-intro">

@@ -18,6 +18,6 @@ export default function ProjectAvatar({ project, image, small = false }) {
   useEffect(() => { setFailed(false); }, [source]);
   const Icon = frameworkIcon(project.framework);
   return <span className={`project-avatar${small ? ' project-avatar-small' : ''}`} aria-hidden="true" style={{ color: project.color || 'var(--accent-readable)' }}>
-    {source && !failed ? <img src={source} alt="" draggable="false" onError={() => setFailed(true)} /> : <Icon size={small ? 14 : 17} strokeWidth={1.7} />}
+    {source && !failed ? <img src={source} alt="" draggable="false" onError={() => setFailed(true)} /> : <Icon size={small ? 19 : 25} strokeWidth={1.75} />}
   </span>;
 }
