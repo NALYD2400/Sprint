@@ -22,14 +22,16 @@ import {
   Pin,
   Play,
   Square,
-  RotateCw,
+  GripVertical,
 } from 'lucide-react';
 import { triggerToast } from '../../lib/toastBus';
+import { sortByProjectOrder } from '../../lib/prefs';
+import { ProjectDragGhost, useProjectReorderDrag } from '../../hooks/useProjectReorderDrag';
 import { getServerStart, subscribeToUptime } from '../../lib/serverLifecycle';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import ServerControls from '../../components/ui/ServerControls';
 import useServerOperations from '../../hooks/useServerOperations';
-import { startProject, stopProject, openUrl, projectUrl, performServerAction } from '../../lib/serverActions';
+import { startProject, stopProject, openUrl } from '../../lib/serverActions';
 
 function MenuItem({ icon: Icon, danger, onClick, children }) {
   return (
@@ -92,7 +94,9 @@ export default function ProjectsView({
   onEditServer,
   onAddServer,
   favoriteProjectIds = [],
+  projectOrder = [],
   onToggleFavorite,
+  onReorderProjects,
   projectIcons = {},
 }) {
   const [collapsedProjects, setCollapsedProjects] = useState(() => {
@@ -308,9 +312,15 @@ export default function ProjectsView({
   ];
   const scopedProjects = matchingProjects.filter(project => projectFilter === 'all' ||
     (projectFilter === 'favorites' ? favorites.has(project.id) : projectFilter === 'active' ? projectActive(project) : projectError(project)));
-  const filteredProjects = [...scopedProjects].sort(
+  const filteredProjects = sortByProjectOrder(scopedProjects, projectOrder, (p) => p.id).sort(
     (a, b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id)),
   );
+  const canDragProjects = !q && filteredProjects.length > 1;
+  const { drag, startDrag, shouldIgnoreClick } = useProjectReorderDrag({
+    enabled: canDragProjects,
+    itemSelector: '.project-section[data-project-id]',
+    onReorder: onReorderProjects,
+  });
 
   const totalRunningServers = projects.reduce(
     (acc, p) => acc + (p.servers || []).filter((s) => s.state === 'running').length,
@@ -391,30 +401,58 @@ export default function ProjectsView({
               isProjectMenuOpen || (openMenu?.type === 'server' && servers.some((s) => s.id === openMenu?.id));
             const meta = [project.framework, project.branch].filter(Boolean).join(' · ');
 
-            return (
-              <section key={project.id} data-project-id={project.id} className={`project-section ${hasActiveMenu ? 'relative z-30' : ''}`}
-                onContextMenu={(event) => openAtPointer(event, { type: 'project', id: project.id })}>
-                {/* Titre de projet */}
-                <div className="group/head project-section-header flex items-center justify-between gap-3">
-                  <button
-                    onClick={() => toggleProjectCollapse(project.id)}
-                    className="flex items-center gap-2.5 min-w-0 min-h-6 cursor-pointer text-left"
-                    aria-label={isCollapsed ? 'Déplier le projet' : 'Replier le projet'}
-                    aria-expanded={!isCollapsed}
-                  >
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 text-zinc-600 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
-                    />
-                    <ProjectAvatar project={project} image={projectIcons[project.id]} />
-                    <span className="text-sm font-medium text-[var(--text-hi)] truncate">{project.name}</span>
-                    {meta && <span className="project-meta text-xs text-[var(--text-lo)] truncate" title={meta}>{meta}</span>}
-                    <span className="project-server-count">{servers.length} serveur{servers.length > 1 ? 's' : ''}</span>
-                    {isCollapsed && activeServersCount > 0 && (
-                      <span className="text-xs text-emerald-400">{activeServersCount} en cours</span>
-                    )}
-                  </button>
+            const isDragging = drag?.projectId === project.id;
+            const dropPos = drag?.target?.projectId === project.id ? drag.target.position : null;
 
-                  <div className="flex items-center gap-1 shrink-0">
+            return (
+              <section
+                key={project.id}
+                data-project-id={project.id}
+                className={`project-section ${hasActiveMenu ? 'relative z-30' : ''}${isDragging ? ' is-dragging' : ''}${dropPos ? ` is-drop-${dropPos}` : ''}`}
+                onContextMenu={(event) => openAtPointer(event, { type: 'project', id: project.id })}
+              >
+                {/* Titre de projet */}
+                <div
+                  className="group/head project-section-header flex items-center justify-between gap-3"
+                  onPointerDown={(event) => {
+                    if (!canDragProjects) return;
+                    if (event.target.closest('.project-header-actions, input, a')) return;
+                    startDrag(event, { projectId: project.id, label: project.name });
+                  }}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    {canDragProjects && (
+                      <span
+                        className="drag-handle project-drag-handle"
+                        aria-hidden="true"
+                        title="Glisser pour monter ou descendre ce projet"
+                      >
+                        <GripVertical size={14} />
+                      </span>
+                    )}
+                    <button
+                      onClick={() => {
+                        if (shouldIgnoreClick()) return;
+                        toggleProjectCollapse(project.id);
+                      }}
+                      className="flex items-center gap-2.5 min-w-0 min-h-6 cursor-pointer text-left"
+                      aria-label={isCollapsed ? 'Déplier le projet' : 'Replier le projet'}
+                      aria-expanded={!isCollapsed}
+                    >
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-zinc-600 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
+                      />
+                      <ProjectAvatar project={project} image={projectIcons[project.id]} />
+                      <span className="text-sm font-medium text-[var(--text-hi)] truncate">{project.name}</span>
+                      {meta && <span className="project-meta text-xs text-[var(--text-lo)] truncate" title={meta}>{meta}</span>}
+                      <span className="project-server-count">{servers.length} serveur{servers.length > 1 ? 's' : ''}</span>
+                      {isCollapsed && activeServersCount > 0 && (
+                        <span className="text-xs text-emerald-400">{activeServersCount} en cours</span>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="project-header-actions flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       className="icon-button project-pin"
@@ -517,49 +555,6 @@ export default function ProjectsView({
                             Variables .env
                           </MenuItem>
                           <MenuItem
-                            icon={Pin}
-                            onClick={() => {
-                              setOpenMenu(null);
-                              onToggleFavorite?.(project.id);
-                            }}
-                          >
-                            {favorites.has(project.id) ? 'Retirer des favoris' : 'Épingler le projet'}
-                          </MenuItem>
-                          {servers.length > 0 && (activeServersCount > 0 ? (
-                            <MenuItem
-                              icon={Square}
-                              onClick={() => {
-                                setOpenMenu(null);
-                                handleStopProjectServers(project);
-                              }}
-                            >
-                              Tout arrêter
-                            </MenuItem>
-                          ) : (
-                            <MenuItem
-                              icon={Play}
-                              onClick={() => {
-                                setOpenMenu(null);
-                                handleStartProjectServers(project);
-                              }}
-                            >
-                              Tout lancer
-                            </MenuItem>
-                          ))}
-                          {(project.url || (servers[0] && (servers[0].url || servers[0].port > 0))) && (
-                            <MenuItem
-                              icon={Monitor}
-                              onClick={() => {
-                                setOpenMenu(null);
-                                const targetUrl = projectUrl(project);
-                                const targetServer = servers.find((item) => item.state === 'running' && (item.url || item.port)) || servers.find((item) => item.url || item.port);
-                                onOpenBrowser(targetServer?.id, targetUrl);
-                              }}
-                            >
-                              Aperçu Web & Devices
-                            </MenuItem>
-                          )}
-                          <MenuItem
                             icon={Edit3}
                             onClick={() => {
                               setOpenMenu(null);
@@ -609,10 +604,10 @@ export default function ProjectsView({
                           }`}
                         >
                           <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <span className="server-project-avatar">
-                              <ProjectAvatar project={project} image={projectIcons[project.id]} small />
-                              <span className={`server-avatar-status ${isRunning ? 'is-running' : ''}`} />
-                            </span>
+                            <span
+                              className={`project-server-dot${isRunning ? ' is-running' : srv.state === 'error' || srv.lastExitReason ? ' is-error' : ''}`}
+                              aria-hidden="true"
+                            />
                             <div className="min-w-0">
                               <span className="text-[13px] text-zinc-100 truncate block">{srv.name}</span>
                               {srv.lastExitReason && <button className="server-exit-note" title={srv.lastExitReason}
@@ -630,16 +625,23 @@ export default function ProjectsView({
 
                           <div className="flex items-center gap-1 shrink-0">
                             {srv.port > 0 && (
-                              <span className="text-xs font-mono text-zinc-500 mr-2">:{srv.port}</span>
+                              <button
+                                type="button"
+                                className="project-port-copy text-xs font-mono text-zinc-500 mr-1"
+                                title={`Copier le port ${srv.port}`}
+                                onClick={() => handleCopyPath(String(srv.port), 'Port copié')}
+                              >
+                                :{srv.port}
+                              </button>
                             )}
                             {isRunning && <ServerUptimeBadge serverId={srv.id} />}
 
                             {srv.port > 0 && isRunning && (
                               <IconBtn
-                                title={`Ouvrir http://localhost:${srv.port}`}
-                                onClick={() => handleOpenBrowser(`http://localhost:${srv.port}`)}
+                                title={`Aperçu web · http://localhost:${srv.port}`}
+                                onClick={() => onOpenBrowser(srv.id, srv.url || `http://localhost:${srv.port}`)}
                               >
-                                <ExternalLink className="w-3.5 h-3.5" />
+                                <Globe className="w-3.5 h-3.5" />
                               </IconBtn>
                             )}
                             <IconBtn title="Logs" onClick={() => onOpenTerminal(srv.id, srv.name)}>
@@ -671,35 +673,6 @@ export default function ProjectsView({
 
                               {isServerMenuOpen && (
                                 <FloatingMenu point={{ x: openMenu.x, y: openMenu.y }} width={228} className="context-menu text-xs">
-                                  <MenuItem
-                                    icon={isRunning ? Square : Play}
-                                    onClick={() => {
-                                      setOpenMenu(null);
-                                      performServerAction(isRunning ? 'stop' : 'start', project, srv);
-                                    }}
-                                  >
-                                    {isRunning ? 'Arrêter le serveur' : 'Lancer le serveur'}
-                                  </MenuItem>
-                                  {isRunning && (
-                                    <MenuItem
-                                      icon={RotateCw}
-                                      onClick={() => {
-                                        setOpenMenu(null);
-                                        performServerAction('restart', project, srv);
-                                      }}
-                                    >
-                                      Redémarrer
-                                    </MenuItem>
-                                  )}
-                                  <MenuItem
-                                    icon={Terminal}
-                                    onClick={() => {
-                                      setOpenMenu(null);
-                                      onOpenTerminal(srv.id, srv.name);
-                                    }}
-                                  >
-                                    Voir les logs
-                                  </MenuItem>
                                   {(srv.url || srv.port > 0) && (
                                     <MenuItem
                                       icon={Monitor}
@@ -712,25 +685,17 @@ export default function ProjectsView({
                                       Aperçu Web & Devices
                                     </MenuItem>
                                   )}
-                                  <div className="my-1 border-t border-[var(--line)]" />
-                                  <MenuItem
-                                    icon={Folder}
-                                    onClick={() => {
-                                      setOpenMenu(null);
-                                      handleOpenExplorer(project.root);
-                                    }}
-                                  >
-                                    Ouvrir le dossier
-                                  </MenuItem>
-                                  <MenuItem
-                                    icon={Copy}
-                                    onClick={() => {
-                                      setOpenMenu(null);
-                                      handleCopyPath(project.root);
-                                    }}
-                                  >
-                                    Copier le chemin
-                                  </MenuItem>
+                                  {(srv.url || srv.port > 0) && (
+                                    <MenuItem
+                                      icon={ExternalLink}
+                                      onClick={() => {
+                                        setOpenMenu(null);
+                                        handleOpenBrowser(srv.url || `http://localhost:${srv.port}`);
+                                      }}
+                                    >
+                                      Ouvrir dans le navigateur
+                                    </MenuItem>
+                                  )}
                                   <MenuItem
                                     icon={Copy}
                                     onClick={() => {
@@ -740,17 +705,6 @@ export default function ProjectsView({
                                   >
                                     Copier la commande
                                   </MenuItem>
-                                  {srv.port > 0 && (
-                                    <MenuItem
-                                      icon={Copy}
-                                      onClick={() => {
-                                        setOpenMenu(null);
-                                        handleCopyPath(String(srv.port), 'Port copié');
-                                      }}
-                                    >
-                                      Copier le port
-                                    </MenuItem>
-                                  )}
                                   {srv.port > 0 && (tunnels.some((tunnel) => tunnel.port === srv.port) ? (
                                     <MenuItem
                                       icon={Globe}
@@ -846,6 +800,7 @@ export default function ProjectsView({
         onConfirm={executeStopProject}
         onCancel={() => setConfirmStopProject(null)}
       />
+      <ProjectDragGhost drag={drag} />
     </div>
   );
 }

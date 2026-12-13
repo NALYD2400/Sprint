@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 /** Keep menus outside scrolling panels and inside the visible viewport. */
-export default function FloatingMenu({ children, point, width = 224, className = '' }) {
+export default function FloatingMenu({ children, point, width = 224, maxHeight = null, className = '' }) {
   const anchorRef = useRef(null);
   const panelRef = useRef(null);
   const [position, setPosition] = useState(null);
@@ -16,8 +16,12 @@ export default function FloatingMenu({ children, point, width = 224, className =
       const zoom = Number(getComputedStyle(document.documentElement).zoom) || 1;
       const availableWidth = window.innerWidth / zoom;
       const availableHeight = window.innerHeight / zoom;
+      const cappedMaxHeight = Math.max(
+        1,
+        maxHeight ? Math.min(maxHeight, availableHeight - 24) : availableHeight - 16,
+      );
       const menuWidth = Math.min(width, Math.max(1, availableWidth - 16));
-      const menuHeight = Math.min(panel.offsetHeight, Math.max(1, availableHeight - 16));
+      const menuHeight = Math.min(panel.offsetHeight, cappedMaxHeight);
       const anchor = anchorRef.current?.parentElement?.getBoundingClientRect();
       let x = point ? point.x / zoom : (anchor?.right || 0) / zoom - menuWidth;
       let y = point ? point.y / zoom : (anchor?.bottom || 0) / zoom + 6;
@@ -33,7 +37,7 @@ export default function FloatingMenu({ children, point, width = 224, className =
         left: Math.max(8, Math.min(x, availableWidth - menuWidth - 8)),
         top: Math.max(8, Math.min(y, availableHeight - menuHeight - 8)),
         width: menuWidth,
-        maxHeight: Math.max(1, availableHeight - 16),
+        maxHeight: cappedMaxHeight,
       };
       setPosition((previous) =>
         previous && Object.keys(next).every((key) => previous[key] === next[key]) ? previous : next,
@@ -56,7 +60,7 @@ export default function FloatingMenu({ children, point, width = 224, className =
       window.removeEventListener('resize', schedule);
       window.removeEventListener('scroll', schedule, true);
     };
-  }, [point, width]);
+  }, [point, width, maxHeight]);
 
   useLayoutEffect(() => {
     const previous = document.activeElement;

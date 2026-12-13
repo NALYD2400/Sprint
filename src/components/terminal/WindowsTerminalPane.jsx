@@ -8,6 +8,9 @@ import { isTauriEnv } from '../../lib/tauri';
 import { openUrl } from '../../lib/serverActions';
 import {
   clearPtyBuffer,
+  clearPtySpawned,
+  isPtySpawned,
+  markPtySpawned,
   readPtyBuffer,
   resizePty,
   spawnPtySession,
@@ -195,7 +198,7 @@ export default function WindowsTerminalPane({
     });
 
     let cancelled = false;
-    if (!currentSession.spawnedOnce) {
+    if (!isPtySpawned(sessionId)) {
       const startPty = async () => {
         if (!isTauriEnv()) {
           term.writeln('\x1b[36mSprint · Aperçu navigateur\x1b[0m');
@@ -208,7 +211,7 @@ export default function WindowsTerminalPane({
           return;
         }
         try {
-          currentSession.spawnedOnce = true;
+          markPtySpawned(sessionId);
           await spawnPtySession({
             sessionId,
             shellId: currentSession.shellId,
@@ -220,7 +223,7 @@ export default function WindowsTerminalPane({
             onStatusRef.current?.(sessionId, 'running', null);
           }
         } catch (err) {
-          currentSession.spawnedOnce = false;
+          clearPtySpawned(sessionId);
           if (!cancelled) {
             const msg = String(err?.message || err || 'Erreur inconnue');
             setSpawnError(msg);

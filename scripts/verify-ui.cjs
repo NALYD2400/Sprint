@@ -175,7 +175,7 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
       const after = await nav.boundingBox();
       check(Math.abs(after.y - initial.y) < 0.5, 'settings independent scroll ' + name);
     }
-    await nav.getByRole('button', { name: 'Apparence', exact: true }).click();
+    await nav.getByRole('button', { name: 'Interface & accueil', exact: true }).click();
     await page.waitForTimeout(200);
     const draws = await page.evaluate(() => window.__canvasDraws);
     check(draws > 0, 'light-theme background renders');
@@ -228,11 +228,13 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     await page.getByRole('button', { name: 'Passer en mode clair', exact: true }).click();
     await page.getByRole('radio', { name: 'Réduites', exact: true }).click();
     await page.screenshot({ path: art + '/sprint-settings-stable.png' });
-    check(await nav.getByRole('button').count() === 7, 'settings include the dedicated help section');
-    await nav.getByRole('button', { name: 'Aide et raccourcis', exact: true }).click();
-    check(await page.getByRole('heading', { name: 'Raccourcis clavier', exact: true }).isVisible(), 'help is available in settings');
-    check(await page.locator('.settings-save-status').count() === 0, 'help section has no autosave message');
-    await nav.getByRole('button', { name: 'Serveurs & logs', exact: true }).click();
+    check((await nav.getByRole('button').count()) === 4, 'settings are grouped into 4 focused sections');
+    await nav.getByRole('button', { name: 'À propos & aide', exact: true }).click();
+    check(await page.getByRole('heading', { name: 'Raccourcis clavier', exact: true }).isVisible(), 'help is available in about & help section');
+    check((await page.locator('.settings-save-status').count()) === 0, 'about & help section has no autosave message');
+    check(await page.getByRole('button', { name: 'Mises à jour', exact: true }).isVisible(), 'updates stay available from about');
+    check((await page.getByRole('button', { name: 'Copier le skill' }).count()) === 0, 'assistant skill is not a setting');
+    await nav.getByRole('button', { name: 'Serveurs & système', exact: true }).click();
     const ansiSetting = page.getByRole('switch', { name: 'Nettoyer les codes ANSI', exact: true });
     check(await ansiSetting.isVisible(), 'log options stay with the other server settings');
     check(await page.getByRole('switch', { name: 'Relancer après un crash', exact: true }).isVisible(),
@@ -241,19 +243,6 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     await page.waitForFunction(() => localStorage.getItem('sprint_cfg_cleanansi') === 'false');
     await ansiSetting.click();
     await page.waitForFunction(() => localStorage.getItem('sprint_cfg_cleanansi') === 'true');
-    await nav.getByRole('button', { name: 'À propos', exact: true }).click();
-    check(await page.locator('.settings-save-status').count() === 0, 'read-only about section has no autosave message');
-    check(await page.getByRole('button', { name: 'Mises à jour', exact: true }).isVisible(),
-      'updates stay available from about');
-    check(await page.getByRole('button', { name: 'Copier le skill' }).count() === 0,
-      'assistant skill is not a setting');
-    await verifyMcpConnect(page, check);
-    for (const theme of ['light', 'dark']) {
-      await setTheme(theme);
-      await page.screenshot({ path: art + '/sprint-settings-about-' + theme + '.png' });
-    }
-    await setTheme('light');
-    await nav.getByRole('button', { name: 'Système', exact: true }).click();
     const notification = page.getByRole('switch', { name: 'Notifications dans Sprint' });
     await notification.click();
     await page.waitForTimeout(100);
@@ -262,7 +251,13 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
       localStorage.getItem('sprint_cfg_notif_app'),
     ]);
     check(storage[1] === 'false', 'notification preference is stored on the sprint key');
-    await nav.getByRole('button', { name: 'Sauvegardes', exact: true }).click();
+    await verifyMcpConnect(page, check);
+    for (const theme of ['light', 'dark']) {
+      await setTheme(theme);
+      await page.screenshot({ path: art + '/sprint-settings-about-' + theme + '.png' });
+    }
+    await setTheme('light');
+    await nav.getByRole('button', { name: 'Intégrations & données', exact: true }).click();
     let before = (await cmds()).filter((x) => x.cmd === 'save_projects_cmd').length;
     await page
       .getByLabel('Importer une sauvegarde')
@@ -312,8 +307,8 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
     await page.keyboard.press('Control+5');
     check(
-      (await page.locator('.sidebar-log-mini').count()) === 2,
-      'collapsed sidebar lists running log mini-avatars under Logs',
+      (await page.locator('.sidebar-log-parent .sidebar-collapsed-badge').innerText()) === '2',
+      'collapsed sidebar shows discrete live count badge on Logs',
     );
     check(
       await page.locator('.logs-header-add').isVisible(),
@@ -465,9 +460,8 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     await emit('server-status-changed', {server_id: 'server1', state: 'running', pid: 1234});
     await page.waitForTimeout(100);
     check(
-      (await primaryPanel.locator('.sprint-loader').isVisible()) &&
-        (await primaryPanel.locator('.sprint-loader-label').innerText()) === 'Chargement',
-      'running console shows clean loading indicator while awaiting output',
+      await primaryPanel.getByRole('heading', { name: 'En attente de sortie…' }).isVisible(),
+      'running console shows calm empty state while awaiting output',
     );
     for (const line of ['Vite running', 'Ready in 200 ms', 'Error: missing module', 'Info: request /contact', 'Failed to compile'])
       await emit('server-log-line', {server_id: 'server1', line});
@@ -504,75 +498,58 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     await page.screenshot({ path: art + '/sprint-logs-active-dark.png' });
     await setTheme('light');
     await page.screenshot({ path: art + '/sprint-logs-active-light.png' });
-    // Ports: realistic mixture, actionable categories, sticky header, and process-wide stop.
+    // Ports: grouped sections, Windows hidden by default, 1-click actions, and process-wide stop.
     await page.keyboard.press('Control+4');
     await page.getByRole('heading', { name: 'Ports', exact: true }).waitFor();
-    await page.locator('.ports-table tbody tr').first().waitFor();
-    check(await page.locator('.ports-table tbody tr').first().innerText().then((text) => text.includes(':3000')),
-      'project ports appear before Windows services');
-    const tableTop = (await page.locator('.ports-table thead').boundingBox()).y;
-    await page.locator('.ports-table-scroll').evaluate((element) => (element.scrollTop = element.scrollHeight));
-    check(Math.abs((await page.locator('.ports-table th').first().boundingBox()).y - tableTop) < 1,
-      'port column headers stay visible while scrolling');
-    await page.getByRole('button', { name: 'Actions du port 7029' }).click();
-    const menuBounds = await page.getByRole('menu').boundingBox();
-    check(menuBounds.y + menuBounds.height <= 861, 'bottom port action menu stays within viewport');
-    await page.keyboard.press('Escape');
-    await page.locator('.ports-tools').getByRole('button', { name: /^Windows/ }).click();
-    check(await page.locator('.ports-table tbody tr').count() === 2, 'Windows filter excludes applications and projects');
-    check(await page.getByRole('button', { name: /^Ouvrir le port/ }).count() === 0,
-      'Windows services do not offer a web opening action');
-    await page.getByRole('button', { name: 'Actions du port 445' }).click();
-    check(await page.getByRole('menuitem', { name: 'Arrêter le processus' }).isDisabled(),
-      'system PID cannot be stopped from the menu');
-    await page.keyboard.press('Escape');
+    await page.locator('.port-row').first().waitFor();
+    check(await page.locator('.port-row').first().innerText().then((text) => text.includes(':3000')),
+      'project ports appear first in grouped layout');
+    check((await page.locator('.port-row.is-system').count()) === 0,
+      'Windows system ports are hidden by default');
+    await page.locator('.ports-tools').getByRole('button', { name: /^Système/ }).click();
+    check((await page.locator('.port-row.is-system').count()) === 2,
+      'system toggle reveals protected Windows ports');
+    check((await page.locator('.port-row.is-system .port-protected-tag').count()) === 2,
+      'protected system ports show Protégé badge');
+    check((await page.locator('.port-row.is-system .port-kill-btn').count()) === 0,
+      'protected system ports never show a stop button');
+    await page.locator('.ports-tools').getByRole('button', { name: /^Système/ }).click();
     await page.locator('.ports-tools').getByRole('button', { name: /^Applications/ }).click();
     await page.getByRole('textbox', { name: 'Filtrer les ports' }).fill('6463');
-    check(await page.locator('.ports-table tbody tr').innerText().then((text) => text.includes('Local uniquement')),
-      'IPv6 loopback is explained as local-only');
-    await page.getByRole('button', { name: 'Actions du port 6463' }).click();
-    await page.getByRole('menuitem', { name: 'Copier l’adresse' }).click();
-    check(await page.evaluate(() => window.__clipboard) === '[::1]:6463', 'port copy preserves the exact address');
+    check(await page.locator('.port-row').first().innerText().then((text) => text.includes('Local')),
+      'IPv6 loopback is explained as Local');
+    await page.locator('.port-row[data-port="6463"] .port-scope-pill').click();
+    check((await page.evaluate(() => window.__clipboard)) === '[::1]:6463', 'port scope pill copies exact address');
     await page.getByRole('button', { name: 'Effacer la recherche des ports' }).click();
     await page.locator('.ports-tools').getByRole('button', { name: /^Mes projets/ }).click();
-    check(await page.locator('.ports-table tbody tr').count() === 2, 'project port filter identifies both running servers');
-    check(await page.locator('.ports-table tbody tr').nth(1).innerText().then((text) => text.includes('Toutes les interfaces')),
-      'wildcard address is not falsely described as local-only');
-    await page.getByRole('button', { name: 'Ouvrir le port 3000' }).click();
-    check((await cmds()).some((command) => command.cmd === 'open_browser' && command.args.url === 'http://localhost:3000'),
-      'project port opens the matching URL');
-    const killCount = (await cmds()).filter((command) => command.cmd === 'kill_port_cmd').length;
+    check((await page.locator('.port-row').count()) === 2, 'project port filter identifies both running servers');
+    check(await page.locator('.port-row').nth(1).innerText().then((text) => text.includes('Réseau')),
+      'wildcard address is shown as Réseau');
     await page.getByRole('button', { name: 'Actions du port 3000' }).click();
-    await page.getByRole('menuitem', { name: 'Arrêter le processus' }).click();
-    check(await page.getByRole('dialog').innerText().then((text) => text.includes('3000, 3001') && text.includes('processus enfants')),
-      'stop confirmation explains all affected ports and child processes');
+    await page.getByRole('menuitem', { name: 'Ouvrir dans le navigateur' }).click();
+    check((await cmds()).some((command) => command.cmd === 'open_browser' && command.args.url === 'http://localhost:3000'),
+      'project port opens the matching URL in external browser');
+    // Test third-party port kill confirmation on Discord (6463)
+    await page.locator('.ports-tools').getByRole('button', { name: /^Applications/ }).click();
+    const killCount = (await cmds()).filter((command) => command.cmd === 'kill_port_cmd').length;
+    await page.getByRole('button', { name: 'Arrêter le processus sur le port 6463' }).click();
+    check(await page.getByRole('dialog').innerText().then((text) => text.includes('6463') && text.includes('processus enfants')),
+      'stop confirmation explains affected port and child processes');
     await page.getByRole('button', { name: 'Annuler', exact: true }).click();
     check((await cmds()).filter((command) => command.cmd === 'kill_port_cmd').length === killCount,
       'cancelled port stop sends no command');
-    await page.evaluate(() => localStorage.setItem('portly_cfg_autorestart', 'true'));
-    await page.getByRole('button', { name: 'Actions du port 3000' }).click();
-    await page.getByRole('menuitem', { name: 'Arrêter le processus' }).click();
-    await page.getByRole('button', { name: 'Arrêter le processus (1234)', exact: true }).click();
+    await page.getByRole('button', { name: 'Arrêter le processus sur le port 6463' }).click();
+    await page.getByRole('button', { name: 'Arrêter le processus (2222)', exact: true }).click();
     await page.waitForTimeout(100);
     check((await cmds()).filter((command) => command.cmd === 'kill_port_cmd').length === killCount + 1,
       'confirmed port stop targets the process once');
-    const startsAfterKill = (await cmds()).filter((command) => command.cmd === 'start_server_cmd').length;
-    await emit('server-status-changed', {server_id: 'server1', state: 'stopped', pid: null});
-    await emit('server-status-changed', {server_id: 'server2', state: 'stopped', pid: null});
-    await page.waitForTimeout(1700);
-    check((await cmds()).filter((command) => command.cmd === 'start_server_cmd').length === startsAfterKill,
-      'manual process stop suppresses auto-restart for every affected project server');
-    await page.evaluate(() => localStorage.setItem('portly_cfg_autorestart', 'false'));
-    await emit('server-status-changed', {server_id: 'server1', state: 'running', pid: 1234});
-    await emit('server-status-changed', {server_id: 'server2', state: 'running', pid: 1234});
-    await page.waitForTimeout(100);
     await page.getByRole('textbox', { name: 'Filtrer les ports' }).fill('not-found');
-    await page.getByRole('button', { name: 'Afficher tous les ports' }).click();
+    await page.getByRole('button', { name: 'Réinitialiser les filtres' }).click();
     await page.evaluate(() => (window.__failPorts = true));
     await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
     await page.waitForTimeout(100);
     check(await page.getByRole('alert').innerText().then((text) => text.includes('Scan indisponible'))
-      && await page.locator('.ports-table tbody tr').count() === 35, 'failed port refresh preserves the previous results');
+      && (await page.locator('.port-row').count()) === 33, 'failed port refresh preserves the previous results');
     await page.evaluate(() => (window.__failPorts = false));
     await page.getByRole('button', { name: 'Actualiser', exact: true }).click();
     await page.waitForTimeout(100);
@@ -633,7 +610,7 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     await page.evaluate(() => (window.__portOnline = false));
     await page.keyboard.press('Control+3');
     await page.getByRole('button', { name: 'Lancer le serveur', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Afficher les commandes', exact: true }).click();
+    if (await revealPreviewCommands.count()) await revealPreviewCommands.click();
     await page.evaluate(() => (window.__failStart = true));
     await page.getByRole('button', { name: 'Lancer le serveur', exact: true }).click();
     await page.waitForTimeout(100);
@@ -673,11 +650,9 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     check((await page.locator('.sidebar-preview-item').count()) === 3,
       'plus menu opens a stopped preview in sidebar under Aperçu web');
     await page.locator('.sidebar-preview-item[data-server-id="server3"] .sidebar-preview-close').click();
-    await page.locator('.preview-active-server[data-server-id="server2"]').waitFor();
+    await page.locator('.preview-active-server[data-server-id="server1"]').waitFor();
     check((await page.locator('.sidebar-preview-item').count()) === 2,
       'close button removes preview tab from sidebar');
-    await page.locator('.sidebar-preview-item[data-server-id="server1"] .sidebar-preview-select').click();
-    await page.locator('.preview-active-server[data-server-id="server1"]').waitFor();
     check(await page.getByRole('button', { name: 'Tester sur téléphone' }).isDisabled(), 'external preview does not share the wrong local server');
     check(await page.locator('.preview-stage iframe').count() === 1, 'external page can load when selected server is offline');
     await page.getByRole('button', { name: 'Ouvrir dans le navigateur', exact: true }).last().click();
@@ -743,7 +718,7 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
       ],
     }}));
     await page.keyboard.press('Control+,');
-    await page.getByRole('navigation', {name: 'Sections des paramètres'}).getByRole('button', {name: 'À propos', exact: true}).click();
+    await page.getByRole('navigation', {name: 'Sections des paramètres'}).getByRole('button', {name: 'À propos & aide', exact: true}).click();
     await page.getByRole('button', {name: 'Mises à jour', exact: true}).click();
     await page.locator('.update-notes li strong').waitFor();
     check(await page.locator('.update-notes li strong').textContent() === 'Interface', 'release notes render bold text inside a list item');

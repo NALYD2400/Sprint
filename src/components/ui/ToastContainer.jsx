@@ -1,7 +1,10 @@
 import { readStoredSetting } from '../../lib/settingsStorage';
+import { isTauriEnv } from '../../lib/tauri';
 import React, { useState, useEffect, useRef } from 'react';
 import { CheckCircle2, AlertTriangle, XCircle, X, Zap, Info } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+
+let nextToastSeq = 0;
 
 export default function ToastContainer() {
   const [toasts, setToasts] = useState([]);
@@ -17,7 +20,7 @@ export default function ToastContainer() {
 
   useEffect(() => {
     const handleAddToast = (event) => {
-     const { id = Date.now(), title, message, type = 'info', duration = 4000 } = event.detail || {};
+     const { id = `toast-${++nextToastSeq}`, title, message, type = 'info', duration = 4000 } = event.detail || {};
      const key = [type, title, message].join('|');
      const isAppEnabled = readStoredSetting('notif_app') !== 'false';
      const duplicateId = isAppEnabled ? toastKeys.current.get(key) : undefined;
@@ -33,7 +36,7 @@ export default function ToastContainer() {
      }
 
       const isWindowsEnabled = readStoredSetting('notif_windows') !== 'false';
-     if (isWindowsEnabled && !isDuplicate) {
+     if (isWindowsEnabled && !isDuplicate && isTauriEnv()) {
        try {
          invoke('send_windows_notification', {
             title: title || 'Sprint Supervisor',

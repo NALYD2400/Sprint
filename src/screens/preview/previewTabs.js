@@ -12,13 +12,9 @@ export function saveDismissedTabs(ids) {
   try { sessionStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids])); } catch { /* Keep the current session usable. */ }
 }
 
-export function syncPreviewTabs(openIds, servers, dismissed) {
+export function syncPreviewTabs(openIds, servers) {
   const available = new Set(servers.map((server) => server.id));
-  const result = openIds.filter((id) => available.has(id));
-  for (const server of servers) {
-    if (server.state === 'running' && !dismissed.has(server.id) && !result.includes(server.id)) result.push(server.id);
-  }
-  return result;
+  return openIds.filter((id) => available.has(id));
 }
 
 export function readOpenTabs() {

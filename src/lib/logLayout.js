@@ -1,11 +1,11 @@
 /** Pure binary split-tree helpers for multi-pane terminal layouts. */
 
 const GROUPS_KEY = 'sprint_logs_groups';
-export const MAX_LOG_PANES = 6;
-export const MIN_SPLIT_RATIO = 0.18;
-export const MAX_SPLIT_RATIO = 0.82;
-export const MIN_RESULT_PANE_WIDTH = 220;
-export const MIN_RESULT_PANE_HEIGHT = 140;
+const MAX_LOG_PANES = 6;
+const MIN_SPLIT_RATIO = 0.18;
+const MAX_SPLIT_RATIO = 0.82;
+const MIN_RESULT_PANE_WIDTH = 220;
+const MIN_RESULT_PANE_HEIGHT = 140;
 
 let nextNodeSeq = 1;
 function makeId(prefix) {
@@ -13,7 +13,7 @@ function makeId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${nextNodeSeq}`;
 }
 
-export function clampSplitRatio(ratio) {
+function clampSplitRatio(ratio) {
   if (!Number.isFinite(ratio)) return 0.5;
   return Math.max(MIN_SPLIT_RATIO, Math.min(MAX_SPLIT_RATIO, ratio));
 }
@@ -22,7 +22,7 @@ export function createLeaf(serverId, id = makeId('pane')) {
   return { type: 'leaf', id, serverId };
 }
 
-export function createSplit(direction, first, second, ratio = 0.5, id = makeId('split')) {
+function createSplit(direction, first, second, ratio = 0.5, id = makeId('split')) {
   return {
     type: 'split',
     id,
@@ -111,7 +111,7 @@ export function findLeafByServer(node, serverId) {
   return findLeafByServer(node.first, serverId) || findLeafByServer(node.second, serverId);
 }
 
-export function sanitizeLayout(node, validServerIds, seenServers = new Set()) {
+function sanitizeLayout(node, validServerIds, seenServers = new Set()) {
   if (!node) return null;
   if (node.type === 'leaf') {
     if (
@@ -183,7 +183,7 @@ export function replaceLeafServer(node, targetLeafId, serverId) {
   return mapLeaves(node, (leaf) => (leaf.id === targetLeaf.id ? { ...leaf, serverId } : leaf));
 }
 
-export function dropServerOnLeaf(node, targetLeafId, zone, serverId) {
+function dropServerOnLeaf(node, targetLeafId, zone, serverId) {
   if (!serverId) return node;
   if (!node) return createLeaf(serverId);
   if (zone === 'center') return replaceLeafServer(node, targetLeafId, serverId);
@@ -216,7 +216,7 @@ export function dropServerOnLeaf(node, targetLeafId, zone, serverId) {
   });
 }
 
-export function dropPaneOnLeaf(node, sourceLeafId, targetLeafId, zone) {
+function dropPaneOnLeaf(node, sourceLeafId, targetLeafId, zone) {
   if (!node || !sourceLeafId || !targetLeafId || sourceLeafId === targetLeafId) return node;
   const sourceLeaf = findLeaf(node, sourceLeafId);
   if (!sourceLeaf) return node;
@@ -235,7 +235,7 @@ export function updateSplitRatio(node, splitId, ratio) {
   return { ...node, first, second };
 }
 
-export function layoutSignature(node) {
+function layoutSignature(node) {
   if (!node) return '';
   if (node.type === 'leaf') return `L:${node.serverId}`;
   return `S:${node.direction}(${layoutSignature(node.first)},${layoutSignature(node.second)})`;
@@ -269,7 +269,7 @@ export function computeLeafRects(node, bounds = { x: 0, y: 0, w: 1, h: 1 }, acc 
   return acc;
 }
 
-export function dropOnRoot(node, zone, serverId, sourceLeafId = null) {
+function dropOnRoot(node, zone, serverId, sourceLeafId = null) {
   if (!serverId) return node;
   if (!node) return createLeaf(serverId);
 
@@ -376,25 +376,4 @@ export function describeDropTarget(target, payload) {
   if (target.zone === 'top') return 'Déposer en haut';
   if (target.zone === 'bottom') return 'Déposer en bas';
   return payload?.kind === 'pane' ? 'Échanger ici' : 'Remplacer ici';
-}
-
-export function openServerInLayout(node, serverId, focusedLeafId) {
-  if (!serverId) return { layout: node, focusedLeafId };
-  const existing = findLeafByServer(node, serverId);
-  if (existing) {
-    return { layout: node, focusedLeafId: existing.id };
-  }
-  if (!node) {
-    const leaf = createLeaf(serverId);
-    return { layout: leaf, focusedLeafId: leaf.id };
-  }
-  const target = findLeaf(node, focusedLeafId) || collectLeaves(node)[0];
-  if (!target) {
-    const leaf = createLeaf(serverId);
-    return { layout: leaf, focusedLeafId: leaf.id };
-  }
-  return {
-    layout: replaceLeafServer(node, target.id, serverId),
-    focusedLeafId: target.id,
-  };
 }

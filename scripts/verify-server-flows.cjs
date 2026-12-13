@@ -129,12 +129,16 @@ const { entry, projects } = require('./fixtures/ui.cjs');
     check(await page.evaluate(() => window.__toasts.at(-1).title) === 'Copie impossible', 'failed clipboard operation reports an error');
     await page.evaluate(() => { window.__failClipboard = false; });
 
-    const revealPreviewControls = () => page.getByRole('button', { name: 'Afficher les commandes', exact: true }).click();
+    const revealPreviewControls = async () => {
+      const btn = page.getByRole('button', { name: 'Afficher les commandes', exact: true });
+      if (await btn.count()) await btn.click();
+    };
     const activePreview = page.locator('.preview-active-server');
     const firstPreviewId = projects[0].servers[0].id;
     const secondPreviewId = projects[0].servers[1].id;
     await page.keyboard.press('Control+3');
-    await page.locator(`.sidebar-preview-item[data-server-id="${firstPreviewId}"] .sidebar-preview-select`).click();
+    await page.locator('.workspace-launcher-row-select').first().click();
+    await page.locator(`.preview-active-server[data-server-id="${firstPreviewId}"]`).waitFor();
     await revealPreviewControls();
     await page.getByRole('button', { name: 'Mobile', exact: true }).click();
     await page.getByRole('combobox', { name: 'Zoom de l’aperçu' }).selectOption('actual');

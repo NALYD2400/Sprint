@@ -47,8 +47,8 @@ export default function ShortcutRecorder({ value, onChange }) {
         onClick={() => setIsRecording(!isRecording)}
         className={`px-4 py-2 rounded-lg border text-xs font-mono font-semibold transition-[background-color,border-color] duration-200 cursor-pointer flex items-center gap-1.5 ${
           isRecording
-            ? 'theme-accent-active animate-pulse border-white/30'
-            : 'bg-white/[0.04] hover:bg-white/[0.08] border-[var(--line)] text-white'
+            ? 'theme-accent-active animate-pulse border-[var(--line-strong)]'
+            : 'bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border-[var(--line)] text-[var(--text-hi)]'
         }`}
       >
         <Keyboard className="w-3.5 h-3.5 theme-accent-text" />

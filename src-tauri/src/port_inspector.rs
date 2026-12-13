@@ -24,6 +24,7 @@ pub struct PortEntry {
     pub exe_path: Option<String>,
     pub cwd: Option<String>,
     pub command_line: Option<String>,
+    pub protected: bool,
 }
 
 struct ProcessMeta {
@@ -73,13 +74,25 @@ fn summarize_command(cmd: &[String], proc_name: &str) -> Option<String> {
 const PROTECTED_PROCESSES: &[&str] = &[
     "system", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "svchost",
     "fontdrvhost", "dwm", "explorer", "sihost", "spoolsv", "registry", "memory compression",
+    "audiodg", "searchindexer",
 ];
 
 /// Vrai si le processus est un composant système (ou un nom inconnu, impossible à vérifier).
-fn is_protected_process(process_name: &str) -> bool {
+pub(crate) fn is_protected_process(process_name: &str) -> bool {
     let lower = process_name.trim().to_ascii_lowercase();
     let name = lower.trim_end_matches(".exe");
     name.is_empty() || name == "unknown" || PROTECTED_PROCESSES.contains(&name)
+}
+
+fn is_entry_protected(pid: u32, process_name: &str) -> bool {
+    pid <= 4 || pid == std::process::id() || is_protected_process(process_name)
+}
+
+fn format_local_address(addr: std::net::IpAddr, port: u16) -> String {
+    match addr {
+        std::net::IpAddr::V4(v4) => format!("{v4}:{port}"),
+        std::net::IpAddr::V6(v6) => format!("[{v6}]:{port}"),
+    }
 }
 
 /// Liste les ports TCP en écoute via l'API native Windows (GetExtendedTcpTable),
@@ -113,20 +126,23 @@ pub fn get_active_ports() -> Result<Vec<PortEntry>, String> {
         let proc_name = meta
             .map(|item| item.name.clone())
             .unwrap_or_else(|| "Unknown".to_string());
+        let protected = is_entry_protected(pid, &proc_name);
 
         entries.push(PortEntry {
             protocol: "TCP".to_string(),
-            local_address: format!("[{}]:{}", tcp.local_addr, tcp.local_port),
+            local_address: format_local_address(tcp.local_addr, tcp.local_port),
             port: tcp.local_port,
             pid,
             process_name: proc_name,
             exe_path: meta.and_then(|item| item.exe_path.clone()),
             cwd: meta.and_then(|item| item.cwd.clone()),
             command_line: meta.and_then(|item| item.command_line.clone()),
+            protected,
         });
     }
 
-    entries.sort_by_key(|e| e.port);
+    // Préfère IPv4 avant IPv6 lors de la déduplication par (port, pid).
+    entries.sort_by_key(|e| (e.port, e.pid, e.local_address.starts_with('[')));
     entries.dedup_by_key(|e| (e.port, e.pid));
     Ok(entries)
 }
@@ -499,7 +515,8 @@ pub async fn get_process_icons_cmd(paths: Vec<String>) -> Result<HashMap<String,
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_exe_icon_data_url, is_protected_process};
+    use super::{extract_exe_icon_data_url, format_local_address, is_entry_protected, is_protected_process};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     #[test]
     fn system_processes_cannot_be_stopped_from_the_port_view() {
@@ -509,6 +526,20 @@ mod tests {
         assert!(is_protected_process("Unknown"));
         assert!(!is_protected_process("node"));
         assert!(!is_protected_process("python"));
+        assert!(is_entry_protected(4, "node"));
+        assert!(is_entry_protected(std::process::id(), "sprint"));
+    }
+
+    #[test]
+    fn formats_ipv4_without_brackets_and_ipv6_with_brackets() {
+        assert_eq!(
+            format_local_address(IpAddr::V4(Ipv4Addr::LOCALHOST), 3000),
+            "127.0.0.1:3000"
+        );
+        assert_eq!(
+            format_local_address(IpAddr::V6(Ipv6Addr::LOCALHOST), 3000),
+            "[::1]:3000"
+        );
     }
 
     #[cfg(windows)]

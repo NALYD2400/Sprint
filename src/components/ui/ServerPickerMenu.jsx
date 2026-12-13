@@ -110,6 +110,7 @@ export default function ServerPickerMenu({
     <FloatingMenu
       point={point}
       width={isPane ? 340 : 360}
+      maxHeight={460}
       className={isPane ? 'logs-picker-menu logs-pane-picker' : 'logs-picker-menu'}
     >
       <div className="preview-menu-heading">

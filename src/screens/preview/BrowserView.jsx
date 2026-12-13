@@ -33,9 +33,9 @@ import Modal from '../../components/ui/Modal';
 import ProjectAvatar from '../../components/ui/ProjectAvatar';
 import LogContent from '../../components/ui/LogContent';
 import ServerPickerMenu from '../../components/ui/ServerPickerMenu';
+import WorkspaceServerLauncher from '../../components/ui/WorkspaceServerLauncher';
 import {
   isServerLive,
-  prioritizeQuickPickServers,
   serverStatusLabel,
   serverStatusTone,
 } from '../../lib/logTabs';
@@ -49,8 +49,11 @@ const DEVICES = [
 ];
 
 export default function BrowserView({
+  active = true,
   projects = [],
   projectIcons = {},
+  favoriteProjectIds = [],
+  projectOrder = [],
   servers = [],
   openPreviewIds = [],
   activeServerId = null,
@@ -103,7 +106,6 @@ export default function BrowserView({
   const timers = useRef({});
   const pickerAnchorRef = useRef(null);
   const headerAddRef = useRef(null);
-  const emptyAddRef = useRef(null);
   const pageRef = useRef(null);
   const controlsContentRef = useRef(null);
   const logsBodyRef = useRef(null);
@@ -190,15 +192,18 @@ export default function BrowserView({
   }, [server, savedPreview.serverId, savedPreview.url, url, mode, width, height, fit, logsHeight]);
 
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setPageHeight(entry.contentRect.height));
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.height > 0) setPageHeight(entry.contentRect.height);
+    });
     if (pageRef.current) observer.observe(pageRef.current);
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) =>
-      setControlsHeight(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height),
-    );
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+      if (next > 0) setControlsHeight(next);
+    });
     if (controlsContentRef.current) observer.observe(controlsContentRef.current);
     return () => observer.disconnect();
   }, []);
@@ -213,8 +218,11 @@ export default function BrowserView({
   }, [logs, server?.id, showLogs]);
 
   useEffect(() => {
-    setOnline(null);
-    if (!server?.port) return undefined;
+    if (!server?.port) {
+      setOnline(null);
+      return undefined;
+    }
+    if (!active) return undefined;
     let disposed = false;
     let checking = false;
     const check = async () => {
@@ -237,7 +245,7 @@ export default function BrowserView({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [server?.id, server?.port]);
+  }, [active, server?.id, server?.port]);
 
   useEffect(() => {
     if (online && starting) {
@@ -358,78 +366,34 @@ export default function BrowserView({
     <div className="empty-state-panel preview-offline">
       <SprintLoader label="Chargement" />
     </div>
-  ) : (
+  ) : server ? (
     <EmptyState
       className="preview-offline"
       mark="browser"
-      title={
-        server
-          ? `${server.projectName} est hors ligne`
-          : servers.length
-            ? 'Aucun aperçu ouvert'
-            : 'Aucun serveur web configuré'
-      }
-      description={
-        server
-          ? 'Lancez le serveur pour afficher votre site.'
-          : servers.length
-            ? 'Les serveurs lancés apparaissent automatiquement sous Aperçu web dans le menu latéral, ou choisissez un projet ici.'
-            : 'Ajoutez un serveur avec un port dans vos projets.'
-      }
-      command={server?.command}
+      title={`${server.projectName} est hors ligne`}
+      description="Lancez le serveur pour afficher votre site."
+      command={server.command}
     >
-      {server ? (
-        <button
-          type="button"
-          className="btn"
-          disabled={starting || !!getOperation(server?.id) || online === null}
-          onClick={() => start()}
-        >
-          {starting ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-          {starting ? 'Démarrage…' : 'Lancer le serveur'}
-        </button>
-      ) : servers.length ? (
-        <>
-          <button
-            ref={emptyAddRef}
-            type="button"
-            className="btn"
-            onClick={() => openPickerFrom(emptyAddRef)}
-          >
-            <Plus size={14} /> Choisir un projet
-          </button>
-          <div className="logs-quick-picks" aria-label="Accès rapide aux aperçus">
-            {prioritizeQuickPickServers(servers, 4).map((srv) => {
-              const tone = serverStatusTone(srv);
-              return (
-                <button
-                  key={srv.id}
-                  type="button"
-                  className="logs-quick-pick"
-                  onClick={() => onOpenPreviewTab?.(srv.id)}
-                >
-                  <ProjectAvatar project={srv.project} image={projectIcons[srv.projectId]} small />
-                  <span className="logs-quick-pick-copy">
-                    <strong>{srv.name}</strong>
-                    <small>
-                      {srv.projectName} · :{srv.port}
-                    </small>
-                  </span>
-                  <span
-                    className={`server-dot is-${tone}${tone === 'running' ? ' running' : ''}`}
-                  />
-                </button>
-              );
-            })}
-          </div>
-        </>
-      ) : (
-        <button type="button" className="btn" onClick={() => onSelectTab?.('projects')}>
-          <span>Aller aux projets</span>
-          <ArrowRight size={14} />
-        </button>
-      )}
+      <button
+        type="button"
+        className="btn"
+        disabled={starting || !!getOperation(server?.id) || online === null}
+        onClick={() => start()}
+      >
+        {starting ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+        {starting ? 'Démarrage…' : 'Lancer le serveur'}
+      </button>
     </EmptyState>
+  ) : (
+    <WorkspaceServerLauncher
+      mode="preview"
+      projects={projects}
+      projectIcons={projectIcons}
+      favoriteProjectIds={favoriteProjectIds}
+      projectOrder={projectOrder}
+      onSelectServer={(serverId) => onOpenPreviewTab?.(serverId)}
+      onGoToProjects={() => onSelectTab?.('projects')}
+    />
   );
 
   let lanUrl = url;
@@ -480,7 +444,7 @@ export default function BrowserView({
           </div>
 
           {server && (
-            <div className="logs-active-server preview-active-server" data-server-id={server.id}>
+            <div className="preview-active-server" data-server-id={server.id}>
               <ProjectAvatar
                 project={server.project}
                 image={projectIcons[server.projectId]}
@@ -610,15 +574,16 @@ export default function BrowserView({
                     setError('');
                   }}
                 />
-                <button
-                  type="submit"
-                  className="icon-button"
-                  aria-label="Aller"
-                  title="Aller à cette adresse"
-                  disabled={!address.trim()}
-                >
-                  <ArrowRight size={14} />
-                </button>
+                {address.trim() && address.trim() !== url && (
+                  <button
+                    type="submit"
+                    className="icon-button"
+                    aria-label="Aller"
+                    title="Aller à cette adresse"
+                  >
+                    <ArrowRight size={14} />
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={!url}

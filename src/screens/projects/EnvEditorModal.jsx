@@ -386,12 +386,12 @@ export default function EnvEditorModal({ isOpen, onClose, projectRoot }) {
                   rows={13}
                   spellCheck={false}
                   aria-label="Contenu du fichier .env en clair"
-                  className="w-full p-4 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-xs font-mono text-emerald-300 placeholder-zinc-600 focus:outline-none theme-accent-border leading-relaxed resize-none"
+                  className="w-full p-4 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-xs font-mono text-[var(--text-hi)] placeholder-[var(--text-lo)] focus:outline-none theme-accent-border leading-relaxed resize-none"
                 />
               ) : (
                 <div
                   aria-label="Contenu du fichier .env, valeurs masquées"
-                  className="w-full h-72 p-4 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-xs font-mono text-zinc-300 leading-relaxed overflow-y-auto select-none"
+                  className="w-full h-72 p-4 rounded-xl bg-[var(--surface-2)] border border-[var(--line)] text-xs font-mono text-[var(--text-hi)] leading-relaxed overflow-y-auto select-none"
                 >
                   {content ? (
                     maskedLines.map((line, idx) => {
@@ -400,14 +400,14 @@ export default function EnvEditorModal({ isOpen, onClose, projectRoot }) {
                       return (
                         <div
                           key={idx}
-                          className={`${isComment ? 'text-zinc-500 italic' : isKey ? 'text-emerald-300' : 'text-zinc-400'}`}
+                          className={`${isComment ? 'text-[var(--text-lo)] italic' : isKey ? 'text-[var(--color-emerald-400)]' : 'text-[var(--text-mid)]'}`}
                         >
                           {line || '\u00A0'}
                         </div>
                       );
                     })
                   ) : (
-                    <span className="text-zinc-600 italic">Fichier {selectedFile} vide ou inexistant.</span>
+                    <span className="text-[var(--text-lo)] italic">Fichier {selectedFile} vide ou inexistant.</span>
                   )}
                 </div>
               )
@@ -434,17 +434,17 @@ export default function EnvEditorModal({ isOpen, onClose, projectRoot }) {
                       return (
                         <div
                           key={entry.index}
-                          className="p-2.5 hover:bg-white/[0.03] transition-colors duration-150 flex items-center justify-between gap-3"
+                          className="p-2.5 hover:bg-[var(--surface-3)] transition-colors duration-150 flex items-center justify-between gap-3"
                         >
                           <div className="flex-1 flex items-center gap-2 min-w-0">
                             <input
                               type="text"
                               value={entry.key}
                               onChange={(e) => handleUpdateKvValue(entry.index, e.target.value, entry.value)}
-                              className="w-1/3 px-2.5 py-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--line)] text-xs font-mono font-semibold text-emerald-300 focus:outline-none theme-accent-border"
+                              className="w-1/3 px-2.5 py-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--line)] text-xs font-mono font-semibold text-[var(--color-emerald-400)] focus:outline-none theme-accent-border"
                               placeholder="CLÉ"
                             />
-                            <span className="text-zinc-500 font-mono">=</span>
+                            <span className="text-[var(--text-lo)] font-mono">=</span>
                             <div className="flex-1 relative">
                               <input
                                 type={showSecrets ? 'text' : 'password'}
@@ -460,13 +460,21 @@ export default function EnvEditorModal({ isOpen, onClose, projectRoot }) {
                             <button
                               type="button"
                               onClick={() => {
-                                navigator.clipboard.writeText(entry.value);
-                                triggerToast({
-                                  title: 'Copié',
-                                  message: `Valeur de ${entry.key} copiée dans le presse-papier.`,
-                                  type: 'info',
-                                  duration: 2000,
-                                });
+                                navigator.clipboard.writeText(entry.value).then(
+                                  () =>
+                                    triggerToast({
+                                      title: 'Copié',
+                                      message: `Valeur de ${entry.key} copiée dans le presse-papier.`,
+                                      type: 'info',
+                                      duration: 2000,
+                                    }),
+                                  (err) =>
+                                    triggerToast({
+                                      title: 'Copie impossible',
+                                      message: String(err),
+                                      type: 'error',
+                                    }),
+                                );
                               }}
                               className="p-1.5 rounded-lg hover:bg-[var(--surface-3)] text-[var(--text-mid)] hover:text-[var(--text-hi)] transition-colors cursor-pointer"
                               title="Copier la valeur"

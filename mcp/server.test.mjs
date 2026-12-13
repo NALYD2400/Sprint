@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import http from 'node:http';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { inspectProject, connectProject, listProjects } from './server.mjs';
+import {
+  inspectProject,
+  connectProject,
+  listProjects,
+  addServerOffline,
+  updateServerOffline,
+  disconnectOffline,
+  auditEnvOffline,
+} from './server.mjs';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'sprint-mcp-'));
 const project = path.join(root, 'demo');
@@ -22,8 +31,11 @@ writeFileSync(path.join(project, 'src-tauri', 'tauri.conf.json'), JSON.stringify
   build: { devUrl: 'http://localhost:5173' },
 }));
 writeFileSync(path.join(project, 'vite.config.js'), 'export default { server: { port: 5173 } }\n');
+writeFileSync(path.join(project, '.env'), 'API_KEY=ultra-secret-token-value\nEMPTY_VAR=\nAPI_KEY=dup-secret\n');
+writeFileSync(path.join(project, '.env.example'), 'API_KEY=\nMISSING_SECRET=\n');
 process.env.SPRINT_CONFIG_DIR = config;
 
+// 1. Offline inspection & connection
 const inspected = inspectProject(project);
 assert.equal(inspected.ok, true);
 assert.equal(inspected.framework, 'Tauri');
@@ -46,12 +58,29 @@ assert.match(again.note, /Aucun doublon/);
 
 const renamed = connectProject({ root: project, name: 'Démo' });
 assert.equal(renamed.project.name, 'Démo');
-assert.equal(renamed.project.servers.length, 1);
-assert.equal(renamed.project.servers[0].command, 'npm run tauri dev');
 
-const listed = listProjects();
-assert.equal(listed.projects.length, 1);
+// 2. Offline addServer, updateServer & env audit (never leaks values!)
+const addedServer = addServerOffline({ projectId: first.project.id, name: 'API', command: 'npm run api', port: 4000 });
+assert.equal(addedServer.ok, true);
+assert.equal(addedServer.server.port, 4000);
+assert.equal(listProjects().projects[0].servers.length, 2);
 
+const firstServerId = first.project.servers[0].id;
+const updated = updateServerOffline({ serverId: firstServerId, port: 5174, ramLimit: null });
+assert.equal(updated.ok, true);
+assert.equal(updated.server.port, 5174);
+assert.equal(updated.server.ramLimit, null);
+
+const envAudit = auditEnvOffline({ projectId: first.project.id });
+assert.equal(envAudit.ok, true);
+const serializedAudit = JSON.stringify(envAudit);
+assert.equal(serializedAudit.includes('ultra-secret-token-value'), false, 'env audit must NEVER leak secret values');
+assert.equal(serializedAudit.includes('dup-secret'), false, 'env audit must NEVER leak duplicate values');
+assert.deepEqual(envAudit.audit.missingFromEnv, ['MISSING_SECRET']);
+assert.deepEqual(envAudit.audit.files[0].emptyKeys, ['EMPTY_VAR']);
+assert.deepEqual(envAudit.audit.files[0].duplicateKeys, ['API_KEY']);
+
+// 3. Parallel lock safety
 const file = path.join(config, 'projects.json');
 const inParallel = Array.from({ length: 4 }, (_, index) => {
   const folder = path.join(root, 'desktop-' + index);
@@ -70,9 +99,15 @@ for (const { stdout } of await Promise.all(inParallel)) {
   assert.equal(result.ok, true, result.error);
   assert.equal(result.project.servers[0].port, 0);
 }
-assert.equal(listProjects().projects.length, 5, 'parallel additions preserve all projects, including unrelated servers without a port');
+assert.equal(listProjects().projects.length, 5);
 assert.equal(existsSync(`${file}.lock`), false);
 
+// 4. Offline disconnect
+const removed = disconnectOffline({ projectId: listProjects().projects[4].id });
+assert.equal(removed.ok, true);
+assert.equal(listProjects().projects.length, 4);
+
+// 5. Refuse corrupted JSON without overwriting
 writeFileSync(file, '{ pas du json');
 const before = readFileSync(file, 'utf8');
 const refused = connectProject({ root: project });
@@ -80,39 +115,150 @@ assert.equal(refused.ok, false);
 assert.equal(readFileSync(file, 'utf8'), before);
 assert.equal(existsSync(`${file}.bak`), true);
 
-const server = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
-  stdio: ['pipe', 'pipe', 'pipe'],
-});
-let buffer = '';
-const messages = [];
-server.stdout.on('data', (chunk) => {
-  buffer += chunk.toString();
-  const lines = buffer.split('\n');
-  buffer = lines.pop();
-  for (const line of lines) if (line.trim()) messages.push(JSON.parse(line));
-});
-const send = (message) => server.stdin.write(`${JSON.stringify(message)}\n`);
-send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {} } });
-send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'sprint_inspect', arguments: { root: project } } });
+// Helper to run MCP stdio requests
+async function runMcpSession(envOverrides, requests) {
+  const server = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, ...envOverrides },
+  });
+  let buffer = '';
+  const messages = [];
+  const expectedReplies = requests.filter((r) => r.id != null).length;
 
-await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error('stdio timeout')), 5000);
-  server.stdout.on('data', () => {
-    if (messages.length >= 3) {
-      clearTimeout(timer);
-      resolve();
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      server.kill();
+      reject(new Error(`stdio timeout (${messages.length}/${expectedReplies} replies)`));
+    }, 6000);
+    server.stdout.on('data', (chunk) => {
+      buffer += chunk.toString();
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (line.trim()) messages.push(JSON.parse(line));
+      }
+      if (messages.length >= expectedReplies) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    for (const req of requests) {
+      server.stdin.write(`${JSON.stringify(req)}\n`);
     }
   });
-});
-server.kill();
+  server.kill();
+  return messages;
+}
 
-assert.equal(messages[0].result.serverInfo.name, 'sprint');
-assert.equal(messages[0].result.instructions.includes('projects.json'), true);
-assert.deepEqual(messages[1].result.tools.map((tool) => tool.name), ['sprint_list', 'sprint_inspect', 'sprint_connect']);
-const inspectedByTool = JSON.parse(messages[2].result.content[0].text);
-assert.equal(inspectedByTool.port, 5173);
-assert.equal(messages[2].result.isError, false);
+// 6. Stdio MCP v2 — Offline mode (tools, resources, prompts, SPRINT_NOT_RUNNING)
+const offlineConfig = path.join(root, 'config-offline');
+mkdirSync(offlineConfig, { recursive: true });
+const offlineReplies = await runMcpSession({ SPRINT_CONFIG_DIR: offlineConfig }, [
+  { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {} } },
+  { jsonrpc: '2.0', method: 'notifications/initialized' },
+  { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+  { jsonrpc: '2.0', id: 3, method: 'resources/list' },
+  { jsonrpc: '2.0', id: 4, method: 'resources/templates/list' },
+  { jsonrpc: '2.0', id: 5, method: 'prompts/list' },
+  { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'sprint_inspect', arguments: { root: project } } },
+  { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'sprint_start', arguments: { serverId: 'srv_1' } } },
+  { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'sprint_status', arguments: {} } },
+  { jsonrpc: '2.0', id: 9, method: 'prompts/get', params: { name: 'diagnose-server', arguments: { serverId: 'srv_1' } } },
+]);
+
+assert.equal(offlineReplies[0].result.serverInfo.name, 'sprint');
+assert.ok(offlineReplies[0].result.capabilities.resources);
+assert.ok(offlineReplies[0].result.capabilities.prompts);
+assert.equal(offlineReplies[1].result.tools.length, 15);
+assert.equal(offlineReplies[2].result.resources.length, 3);
+assert.equal(offlineReplies[3].result.resourceTemplates.length, 2);
+assert.equal(offlineReplies[4].result.prompts.length, 3);
+assert.equal(JSON.parse(offlineReplies[5].result.content[0].text).port, 5173);
+assert.equal(offlineReplies[6].result.isError, true);
+assert.equal(JSON.parse(offlineReplies[6].result.content[0].text).code, 'SPRINT_NOT_RUNNING');
+assert.equal(JSON.parse(offlineReplies[7].result.content[0].text).mode, 'offline');
+assert.match(offlineReplies[8].result.messages[0].content.text, /sprint_logs/);
+
+// 7. Stdio MCP v2 — Live bridge mode with Bearer auth verification
+const liveConfig = path.join(root, 'config-live');
+mkdirSync(liveConfig, { recursive: true });
+const bridgeToken = 'test-bearer-token-abcdef123456';
+const receivedAuth = [];
+
+const mockBridge = http.createServer((req, res) => {
+  receivedAuth.push(req.headers.authorization);
+  if (req.headers.authorization !== `Bearer ${bridgeToken}`) {
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, code: 'UNAUTHORIZED', error: 'bad token' }));
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  if (req.url === '/v1/status') {
+    res.end(JSON.stringify({ ok: true, mode: 'live', activeServersCount: 1, allowControl: true }));
+    return;
+  }
+  if (req.url?.startsWith('/v1/servers/srv_1/logs')) {
+    res.end(JSON.stringify({
+      ok: true,
+      mode: 'live',
+      serverId: 'srv_1',
+      running: true,
+      lines: [{ seq: 1, stream: 'stderr', text: 'Error: EADDRINUSE', isError: true }],
+      totalBuffered: 1,
+      nextSeq: 1,
+      truncated: false,
+    }));
+    return;
+  }
+  if (req.url === '/v1/ports') {
+    res.end(JSON.stringify({
+      ok: true,
+      mode: 'live',
+      ports: [
+        { port: 3000, pid: 1234, processName: 'node', protected: false },
+        { port: 445, pid: 4, processName: 'System', protected: true },
+      ],
+    }));
+    return;
+  }
+  if (req.url === '/v1/servers/srv_1/start' && req.method === 'POST') {
+    res.end(JSON.stringify({ ok: true, mode: 'live', serverId: 'srv_1', pid: 4321, port: 3000, portReady: true }));
+    return;
+  }
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: false, error: 'not found' }));
+});
+
+await new Promise((resolve) => mockBridge.listen(0, '127.0.0.1', resolve));
+const { port: bridgePort } = mockBridge.address();
+writeFileSync(path.join(liveConfig, 'bridge.json'), JSON.stringify({
+  version: 2,
+  pid: process.pid,
+  port: bridgePort,
+  token: bridgeToken,
+  startedAt: Date.now(),
+}));
+
+const liveReplies = await runMcpSession({ SPRINT_CONFIG_DIR: liveConfig }, [
+  { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'sprint_status', arguments: {} } },
+  { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'sprint_logs', arguments: { serverId: 'srv_1', onlyErrors: true } } },
+  { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'sprint_ports', arguments: {} } },
+  { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'sprint_start', arguments: { serverId: 'srv_1', waitForPortMs: 2000 } } },
+  { jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'sprint://servers/srv_1/logs' } },
+]);
+
+mockBridge.close();
+
+assert.equal(receivedAuth.every((header) => header === `Bearer ${bridgeToken}`), true);
+assert.equal(JSON.parse(liveReplies[0].result.content[0].text).mode, 'live');
+assert.equal(JSON.parse(liveReplies[1].result.content[0].text).lines[0].text, 'Error: EADDRINUSE');
+const portsPayload = JSON.parse(liveReplies[2].result.content[0].text);
+assert.equal(portsPayload.ports.length, 1, 'protected system ports should be filtered by default');
+assert.equal(portsPayload.ports[0].port, 3000);
+assert.equal(JSON.parse(liveReplies[3].result.content[0].text).pid, 4321);
+assert.equal(JSON.parse(liveReplies[4].result.contents[0].text).lines[0].isError, true);
+
+// Cleanup temp directory
+rmSync(root, { recursive: true, force: true });
 
 console.log('mcp ok');

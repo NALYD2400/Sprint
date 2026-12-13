@@ -52,23 +52,24 @@ export default function DashboardSettings({ config, changeDashboard }) {
       <section className="settings-group">
         <h3>Blocs affichés</h3>
         <p className="settings-help">Masquez ce que vous ne consultez pas.</p>
-        {DASHBOARD_BLOCKS.map((block) => (
-          <SettingRow key={block.id} title={block.label} description={block.description}>
-            <input
-              type="checkbox"
-              className="dashboard-checkbox"
-              aria-label={'Afficher ' + block.label}
-              checked={!config.hidden.includes(block.id)}
-              onChange={(event) =>
+        {DASHBOARD_BLOCKS.map((block) => {
+          const visible = !config.hidden.includes(block.id);
+          return (
+            <SettingRow
+              key={block.id}
+              title={block.label}
+              description={block.description}
+              checked={visible}
+              onToggle={(checked) =>
                 changeDashboard({
-                  hidden: event.target.checked
+                  hidden: checked
                     ? config.hidden.filter((hidden) => hidden !== block.id)
                     : [...config.hidden, block.id],
                 })
               }
             />
-          </SettingRow>
-        ))}
+          );
+        })}
       </section>
     </>
   );

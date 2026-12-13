@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Plus, Settings, Ungroup, X } from 'lucide-react';
+import { ChevronDown, Plus, Settings, X } from 'lucide-react';
 
 import { NAV_ITEMS } from '../../lib/navigation';
 import { serverStatusLabel, serverStatusTone } from '../../lib/logTabs';
@@ -62,7 +62,6 @@ function SidebarTreeSection({
   paneNumbersByServerId = {},
   onStartDrag,
   consumeDragClick,
-  onUnmerge,
   onSelectServer,
   onCloseServer,
   pickerOpen,
@@ -72,7 +71,6 @@ function SidebarTreeSection({
   addTitle,
   treeLabel,
   closeLabelPrefix,
-  itemLabelPrefix,
   showPortSubtitle = false,
   sectionCollapsed = false,
   onToggleSection,
@@ -131,7 +129,6 @@ function SidebarTreeSection({
     renderedGroups.flatMap((entry) => entry.groupServers.map((srv) => srv.id)),
   );
   const standaloneServers = servers.filter((srv) => !groupedServerIds.has(srv.id));
-  const hasMergedGroup = renderedGroups.length > 0;
 
   const renderTreeItem = (srv) => {
     const paneNumber = paneNumbersByServerId[srv.id];
@@ -189,6 +186,8 @@ function SidebarTreeSection({
     );
   };
 
+  const hasRunningChild = servers.some((srv) => srv.state === 'running' || srv.state === 'starting');
+
   return (
     <div
       className={`sidebar-tree-group sidebar-${prefix}-group${collapsed ? ' is-collapsed' : ''}${
@@ -207,16 +206,13 @@ function SidebarTreeSection({
           collapsed={collapsed}
           shortcut={item.key}
         />
-        {!collapsed && hasMergedGroup && (
-          <button
-            type="button"
-            className="sidebar-tree-add sidebar-unmerge-btn"
-            aria-label="Défusionner les consoles"
-            title="Défusionner les consoles"
-            onClick={() => onUnmerge?.()}
+        {collapsed && hasChildren && (
+          <span
+            className={`sidebar-collapsed-badge${hasRunningChild ? ' is-live' : ''}`}
+            aria-label={`${servers.length} ouvert${servers.length > 1 ? 's' : ''}`}
           >
-            <Ungroup size={13} strokeWidth={2.1} />
-          </button>
+            {servers.length}
+          </span>
         )}
         {!collapsed && hasChildren && (
           <button
@@ -278,53 +274,6 @@ function SidebarTreeSection({
               {standaloneServers.map(renderTreeItem)}
             </div>
           </div>
-        </div>
-      )}
-
-      {hasChildren && collapsed && (
-        <div
-          className={`sidebar-tree-list sidebar-${prefix}-tree is-collapsed`}
-          role="list"
-          aria-label={treeLabel}
-        >
-          {servers.map((srv) => {
-            const paneNumber = paneNumbersByServerId[srv.id];
-            const isPrimary = srv.id === activeId;
-            const isSecondary = hasMergedGroup && Boolean(paneNumber) && !isPrimary;
-            const isSelected = isPageActive && isPrimary;
-            const isSplitSelected = isPageActive && isSecondary;
-            const tone = serverStatusTone(srv);
-            const statusText = serverStatusLabel(srv);
-
-            return (
-              <button
-                key={srv.id}
-                type="button"
-                role="listitem"
-                data-server-id={srv.id}
-                className={`sidebar-tree-mini sidebar-${prefix}-mini${isSelected ? ' is-active' : ''}${
-                  isSplitSelected ? ' is-split' : ''
-                }`}
-                aria-label={`${itemLabelPrefix} · ${srv.projectName} · ${srv.name}`}
-                aria-current={isSelected ? 'true' : undefined}
-                title={`${srv.projectName} · ${srv.name}${srv.port > 0 ? ` :${srv.port}` : ''} · ${statusText}`}
-                onPointerDown={
-                  isDraggable
-                    ? (event) => onStartDrag({ kind: 'server', server: srv }, event)
-                    : undefined
-                }
-                onClick={() => {
-                  if (consumeDragClick?.()) return;
-                  onSelectServer?.(srv.id);
-                }}
-              >
-                <span className="sidebar-tree-avatar">
-                  <ProjectAvatar project={srv.project} image={srv.icon} small />
-                  <span className={`server-avatar-status is-${tone}`} />
-                </span>
-              </button>
-            );
-          })}
         </div>
       )}
     </div>
@@ -400,89 +349,105 @@ export default function Sidebar({
 
   const withIcons = (servers) =>
     servers.map((srv) => ({ ...srv, icon: projectIcons[srv.projectId] }));
+  const primaryNavItems = NAV_ITEMS.filter((item) => item.id !== 'ports');
+  const portsNavItem = NAV_ITEMS.find((item) => item.id === 'ports');
 
   return (
     <aside
       data-tauri-drag-region="deep"
-      className={`sidebar-shell ${collapsed ? 'is-collapsed' : ''} shrink-0 min-h-0 overflow-x-hidden overflow-y-auto pt-2 pb-3 flex flex-col justify-between gap-4 select-none cursor-default z-10`}
+      className={`sidebar-shell ${collapsed ? 'is-collapsed' : ''} shrink-0 min-h-0 overflow-hidden pt-2 pb-3 flex flex-col justify-between gap-2 select-none cursor-default z-10`}
       aria-label="Navigation principale"
     >
-      <div className="sidebar-primary shrink-0">
-        <nav className="sidebar-navigation" aria-label="Pages">
-          {NAV_ITEMS.map((item) => {
-            if (item.id === 'browser') {
+      <nav className="sidebar-navigation flex-1 min-h-0 flex flex-col justify-between gap-2" aria-label="Pages">
+        <div className="sidebar-primary flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar">
+          <div className="sidebar-navigation">
+            {primaryNavItems.map((item) => {
+              if (item.id === 'browser') {
+                return (
+                  <SidebarTreeSection
+                    key={item.id}
+                    item={item}
+                    prefix="preview"
+                    isPageActive={activeTab === 'browser'}
+                    onSelectPage={() => setActiveTab('browser')}
+                    collapsed={collapsed}
+                    servers={withIcons(openPreviewServers)}
+                    activeId={activePreviewId}
+                    onSelectServer={(id) => onOpenPreviewTab?.(id, { navigate: true })}
+                    onCloseServer={onClosePreviewTab}
+                    pickerOpen={pickerMode === 'preview'}
+                    addButtonRef={addPreviewButtonRef}
+                    onTogglePicker={() => togglePicker('preview', addPreviewButtonRef)}
+                    addLabel="Choisir un projet"
+                    addTitle="Ouvrir un aperçu"
+                    treeLabel="Aperçus ouverts"
+                    closeLabelPrefix="Fermer l’aperçu"
+                    itemLabelPrefix="Aperçu web"
+                    showPortSubtitle
+                    sectionCollapsed={treeCollapsed.preview}
+                    onToggleSection={() => toggleTreeSection('preview')}
+                  />
+                );
+              }
+
+              if (item.id === 'terminal') {
+                return (
+                  <SidebarTreeSection
+                    key={item.id}
+                    item={item}
+                    prefix="log"
+                    isPageActive={activeTab === 'terminal'}
+                    onSelectPage={() => setActiveTab('terminal')}
+                    collapsed={collapsed}
+                    servers={withIcons(openLogServers)}
+                    activeId={activeLogId}
+                    groups={logGroups}
+                    paneNumbersByServerId={logPaneNumbersByServerId}
+                    onStartDrag={onStartLogDrag}
+                    consumeDragClick={consumeLogDragClick}
+                    onUnmerge={onUnmergeLogPanes}
+                    onSelectServer={(id) => onOpenLogTab?.(id, { navigate: true })}
+                    onCloseServer={onCloseLogTab}
+                    pickerOpen={pickerMode === 'logs'}
+                    addButtonRef={addLogButtonRef}
+                    onTogglePicker={() => togglePicker('logs', addLogButtonRef)}
+                    addLabel="Ouvrir des logs"
+                    addTitle="Ouvrir une console"
+                    treeLabel="Consoles ouvertes"
+                    closeLabelPrefix="Fermer les logs"
+                    itemLabelPrefix="Logs"
+                    sectionCollapsed={treeCollapsed.log}
+                    onToggleSection={() => toggleTreeSection('log')}
+                  />
+                );
+              }
+
               return (
-                <SidebarTreeSection
+                <NavButton
                   key={item.id}
                   item={item}
-                  prefix="preview"
-                  isPageActive={activeTab === 'browser'}
-                  onSelectPage={() => setActiveTab('browser')}
+                  isActive={activeTab === item.id}
+                  onClick={() => setActiveTab(item.id)}
                   collapsed={collapsed}
-                  servers={withIcons(openPreviewServers)}
-                  activeId={activePreviewId}
-                  onSelectServer={(id) => onOpenPreviewTab?.(id, { navigate: true })}
-                  onCloseServer={onClosePreviewTab}
-                  pickerOpen={pickerMode === 'preview'}
-                  addButtonRef={addPreviewButtonRef}
-                  onTogglePicker={() => togglePicker('preview', addPreviewButtonRef)}
-                  addLabel="Choisir un projet"
-                  addTitle="Ouvrir un aperçu"
-                  treeLabel="Aperçus ouverts"
-                  closeLabelPrefix="Fermer l’aperçu"
-                  itemLabelPrefix="Aperçu web"
-                  showPortSubtitle
-                  sectionCollapsed={treeCollapsed.preview}
-                  onToggleSection={() => toggleTreeSection('preview')}
+                  shortcut={item.key}
                 />
               );
-            }
+            })}
+          </div>
+        </div>
 
-            if (item.id === 'terminal') {
-              return (
-                <SidebarTreeSection
-                  key={item.id}
-                  item={item}
-                  prefix="log"
-                  isPageActive={activeTab === 'terminal'}
-                  onSelectPage={() => setActiveTab('terminal')}
-                  collapsed={collapsed}
-                  servers={withIcons(openLogServers)}
-                  activeId={activeLogId}
-                  groups={logGroups}
-                  paneNumbersByServerId={logPaneNumbersByServerId}
-                  onStartDrag={onStartLogDrag}
-                  consumeDragClick={consumeLogDragClick}
-                  onUnmerge={onUnmergeLogPanes}
-                  onSelectServer={(id) => onOpenLogTab?.(id, { navigate: true })}
-                  onCloseServer={onCloseLogTab}
-                  pickerOpen={pickerMode === 'logs'}
-                  addButtonRef={addLogButtonRef}
-                  onTogglePicker={() => togglePicker('logs', addLogButtonRef)}
-                  addLabel="Ouvrir des logs"
-                  addTitle="Ouvrir une console"
-                  treeLabel="Consoles ouvertes"
-                  closeLabelPrefix="Fermer les logs"
-                  itemLabelPrefix="Logs"
-                  sectionCollapsed={treeCollapsed.log}
-                  onToggleSection={() => toggleTreeSection('log')}
-                />
-              );
-            }
-
-            return (
-              <NavButton
-                key={item.id}
-                item={item}
-                isActive={activeTab === item.id}
-                onClick={() => setActiveTab(item.id)}
-                collapsed={collapsed}
-                shortcut={item.key}
-              />
-            );
-          })}
-        </nav>
-      </div>
+        {portsNavItem && (
+          <div className="shrink-0 pt-1">
+            <NavButton
+              item={portsNavItem}
+              isActive={activeTab === 'ports'}
+              onClick={() => setActiveTab('ports')}
+              collapsed={collapsed}
+              shortcut={portsNavItem.key}
+            />
+          </div>
+        )}
+      </nav>
 
       <ServerPickerMenu
         mode={pickerMode || 'logs'}

@@ -60,7 +60,6 @@ export default function AutoUpdateModal({ isOpen, onClose, currentVersion }) {
 
         const assets = data.assets || [];
         const asset = assets.find((item) => /(?:setup|installer).*\.exe$/i.test(item.name))
-          || assets.find((item) => /\.msi$/i.test(item.name))
           || assets.find((item) => /\.exe$/i.test(item.name) && !/portable/i.test(item.name));
         if (asset) {
           setDownloadUrl(asset.browser_download_url);

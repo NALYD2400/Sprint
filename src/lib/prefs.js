@@ -16,25 +16,42 @@ export const TEXT_SIZES = [
 ];
 
 export const DEFAULT_PREFS = {
-  theme: 'dark',
+  theme: 'dark', // 'system' | 'dark' | 'light'
   textSize: 'md',
   reduceMotion: 'system', // 'system' | 'on' | 'off'
   sidebarCollapsed: false,
   favoriteProjectIds: [],
+  projectOrder: [],
+  dashboardSort: 'auto', // 'auto' | 'manual'
   dashboard: DEFAULT_DASHBOARD,
 };
+
+export function sortByProjectOrder(items, projectOrder = [], getProjectId = (item) => item.id) {
+  if (!Array.isArray(projectOrder) || projectOrder.length === 0) return items;
+  const indexById = new Map(projectOrder.map((id, idx) => [id, idx]));
+  return [...items].sort((a, b) => {
+    const ai = indexById.has(getProjectId(a)) ? indexById.get(getProjectId(a)) : Number.MAX_SAFE_INTEGER;
+    const bi = indexById.has(getProjectId(b)) ? indexById.get(getProjectId(b)) : Number.MAX_SAFE_INTEGER;
+    return ai - bi;
+  });
+}
 
 export function loadPrefs() {
   try {
     const raw = localStorage.getItem(KEY);
     const saved = raw ? JSON.parse(raw) : {};
+    const theme = saved?.theme === 'light' || saved?.theme === 'system' ? saved.theme : 'dark';
     return {
       ...DEFAULT_PREFS,
       ...saved,
-      theme: saved?.theme === 'light' ? 'light' : 'dark',
+      theme,
       favoriteProjectIds: Array.isArray(saved?.favoriteProjectIds)
         ? [...new Set(saved.favoriteProjectIds.filter((id) => typeof id === 'string'))]
         : [],
+      projectOrder: Array.isArray(saved?.projectOrder)
+        ? [...new Set(saved.projectOrder.filter((id) => typeof id === 'string'))]
+        : [],
+      dashboardSort: saved?.dashboardSort === 'manual' ? 'manual' : 'auto',
       dashboard: dashboardPrefs(saved?.dashboard),
     };
   } catch {
@@ -51,7 +68,14 @@ export function savePrefs(prefs) {
 }
 
 export function resolveTheme(theme) {
-  return theme === 'light' ? 'light' : 'dark';
+  if (theme === 'light') return 'light';
+  if (theme === 'system') {
+    return typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-color-scheme: light)').matches
+      ? 'light'
+      : 'dark';
+  }
+  return 'dark';
 }
 
 async function applyZoom(zoom) {

@@ -1,16 +1,35 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  statSync,
+} from 'node:fs';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import os from 'node:os';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const PACKAGE_VERSION = (() => {
+  try {
+    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json');
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+    if (typeof pkg?.version === 'string' && pkg.version) return pkg.version;
+  } catch {}
+  return '0.6.0';
+})();
 
 const INSTRUCTIONS = [
-  'Sprint garde ses projets dans %APPDATA%\\sprint\\projects.json.',
-  'Pour brancher un dossier, appelle sprint_connect avec le chemin absolu.',
-  'N’édite jamais ce fichier toi-même : un JSON invalide est mis en quarantaine et Sprint perd la liste.',
-  'Ne devine pas la commande ni le port. sprint_connect les lit dans le projet.',
-  'Si le dossier est déjà branché, sprint_connect ne crée pas de doublon.',
+  'Sprint supervise vos serveurs locaux et stocke son catalogue dans %APPDATA%\\sprint\\projects.json.',
+  'Quand l’application desktop Sprint est ouverte, ce serveur MCP se connecte en direct au pont local 127.0.0.1 pour lire les logs, l’état temps réel, les ports et piloter les serveurs (sprint_start, sprint_stop, sprint_restart, sprint_logs, sprint_ports, sprint_kill_port, sprint_tunnel).',
+  'Quand Sprint est fermé, les outils catalogue (sprint_list, sprint_inspect, sprint_connect, sprint_update_server, sprint_disconnect, sprint_env_audit) fonctionnent hors ligne sur projects.json.',
+  'N’édite jamais projects.json toi-même et ne demande jamais de valeurs .env : sprint_env_audit n’expose que les noms de clés.',
 ].join(' ');
 
 export function configDir() {
@@ -23,11 +42,99 @@ export function projectsFile() {
   return path.join(configDir(), 'projects.json');
 }
 
+export function bridgeFile() {
+  return path.join(configDir(), 'bridge.json');
+}
+
 function readJson(file) {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return null;
+  }
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+export function readBridgeDescriptor() {
+  const desc = readJson(bridgeFile());
+  if (
+    !desc ||
+    typeof desc !== 'object' ||
+    !Number.isInteger(desc.port) ||
+    desc.port < 1 ||
+    desc.port > 65535 ||
+    typeof desc.token !== 'string' ||
+    !desc.token
+  ) {
+    return null;
+  }
+  if (Number.isInteger(desc.pid) && !isPidAlive(desc.pid)) {
+    return null;
+  }
+  return desc;
+}
+
+async function bridgeRequest(method, route, { body, timeoutMs = 4000 } = {}) {
+  const desc = readBridgeDescriptor();
+  if (!desc) {
+    return {
+      bridgeUnavailable: true,
+      ok: false,
+      code: 'SPRINT_NOT_RUNNING',
+      error: 'Sprint n’est pas ouvert ou le pont MCP local est désactivé dans Paramètres → Intégrations & données.',
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers = {
+      Authorization: `Bearer ${desc.token}`,
+      Accept: 'application/json',
+    };
+    let payload;
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      payload = JSON.stringify(body);
+    }
+    const response = await fetch(`http://127.0.0.1:${desc.port}${route}`, {
+      method,
+      headers,
+      body: payload,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let parsed;
+    try {
+      parsed = text ? JSON.parse(text) : {};
+    } catch {
+      parsed = { ok: false, error: `Réponse HTTP invalide (${response.status})` };
+    }
+    if (!response.ok && parsed.ok !== false) {
+      parsed = { ok: false, status: response.status, error: parsed.error || `Erreur HTTP ${response.status}` };
+    }
+    return parsed;
+  } catch (error) {
+    const aborted = error?.name === 'AbortError';
+    return {
+      bridgeUnavailable: !aborted,
+      ok: false,
+      code: aborted ? 'BRIDGE_TIMEOUT' : 'SPRINT_NOT_RUNNING',
+      error: aborted
+        ? `Le pont local Sprint n’a pas répondu dans les ${timeoutMs} ms.`
+        : 'Impossible de joindre le pont local Sprint (Sprint est probablement fermé).',
+    };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -135,6 +242,9 @@ export function sameRoot(left, right) {
 }
 
 export function inspectProject(root) {
+  if (!root || typeof root !== 'string') {
+    return { ok: false, error: 'Le chemin absolu du dossier (root) est obligatoire.' };
+  }
   const resolved = path.resolve(root);
   if (!existsSync(resolved)) {
     return { ok: false, error: `Dossier introuvable : ${resolved}` };
@@ -250,6 +360,7 @@ function publicProject(project) {
       command: server.command,
       port: server.port,
       ramLimit: server.ramLimit ?? null,
+      envKeys: Object.keys(server.env || {}).sort(),
     })),
   };
 }
@@ -266,6 +377,9 @@ function validate(projects) {
       serverIds.add(server.id);
       if (!String(server.name || '').trim() || !String(server.command || '').trim()) return 'Le nom et la commande du serveur sont obligatoires.';
       if (!(Number.isInteger(server.port) && server.port >= 0 && server.port <= 65535)) return 'Le port TCP doit être un nombre entre 0 et 65535 (0 signifie sans port).';
+      if (server.ramLimit != null && (!Number.isInteger(server.ramLimit) || server.ramLimit <= 0)) {
+        return 'La limite RAM doit être un entier positif (ou null).';
+      }
     }
   }
   return null;
@@ -274,7 +388,7 @@ function validate(projects) {
 export function listProjects() {
   const loaded = loadProjects();
   if (!loaded.ok) return loaded;
-  return { ok: true, file: projectsFile(), projects: loaded.projects.map(publicProject) };
+  return { ok: true, mode: 'offline', file: projectsFile(), projects: loaded.projects.map(publicProject) };
 }
 
 export function connectProject({ root, name, command, port, serverName } = {}) {
@@ -296,6 +410,7 @@ function connectInspected(inspected, { name, command, port, serverName }) {
   if (existing && command == null && port == null && name == null && serverName == null) {
     return {
       ok: true,
+      mode: 'offline',
       created: false,
       file: projectsFile(),
       project: publicProject(existing),
@@ -358,6 +473,7 @@ function connectInspected(inspected, { name, command, port, serverName }) {
   const file = persist(loaded.projects);
   return {
     ok: true,
+    mode: 'offline',
     created,
     file,
     detected: { command: inspected.command, port: inspected.port, portSource: inspected.portSource, framework: inspected.framework },
@@ -368,15 +484,213 @@ function connectInspected(inspected, { name, command, port, serverName }) {
   };
 }
 
+export function addServerOffline({ projectId, name, command, port = 0, ramLimit = 500 } = {}) {
+  if (!projectId) return { ok: false, error: 'projectId est obligatoire.' };
+  if (!String(name || '').trim() || !String(command || '').trim()) {
+    return { ok: false, error: 'Le nom et la commande du serveur sont obligatoires.' };
+  }
+  try {
+    return withProjectLock(() => {
+      const loaded = loadProjects();
+      if (!loaded.ok) return loaded;
+      const project = loaded.projects.find((item) => item.id === projectId);
+      if (!project) return { ok: false, error: `Projet introuvable : ${projectId}` };
+      const server = {
+        id: `srv_${randomUUID()}`,
+        name: String(name).trim(),
+        command: String(command).trim(),
+        port: Number(port) || 0,
+        state: 'stopped',
+        env: {},
+        ramLimit: ramLimit === null ? null : Number(ramLimit),
+      };
+      project.servers = [...(project.servers || []), server];
+      const invalid = validate(loaded.projects);
+      if (invalid) return { ok: false, error: invalid };
+      persist(loaded.projects);
+      return {
+        ok: true,
+        mode: 'offline',
+        projectId,
+        server: {
+          id: server.id,
+          name: server.name,
+          command: server.command,
+          port: server.port,
+          ramLimit: server.ramLimit,
+        },
+      };
+    });
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+export function updateServerOffline({ serverId, name, command, port, ramLimit } = {}) {
+  if (!serverId) return { ok: false, error: 'serverId est obligatoire.' };
+  try {
+    return withProjectLock(() => {
+      const loaded = loadProjects();
+      if (!loaded.ok) return loaded;
+      let targetServer = null;
+      for (const project of loaded.projects) {
+        for (const server of project.servers || []) {
+          if (server.id === serverId) {
+            if (name != null) server.name = String(name).trim();
+            if (command != null) server.command = String(command).trim();
+            if (port != null) server.port = Number(port);
+            if (ramLimit !== undefined) server.ramLimit = ramLimit === null ? null : Number(ramLimit);
+            targetServer = server;
+          }
+        }
+      }
+      if (!targetServer) return { ok: false, error: `Serveur introuvable : ${serverId}` };
+      const invalid = validate(loaded.projects);
+      if (invalid) return { ok: false, error: invalid };
+      persist(loaded.projects);
+      return {
+        ok: true,
+        mode: 'offline',
+        server: {
+          id: targetServer.id,
+          name: targetServer.name,
+          command: targetServer.command,
+          port: targetServer.port,
+          ramLimit: targetServer.ramLimit ?? null,
+        },
+      };
+    });
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+export function disconnectOffline({ projectId, serverId } = {}) {
+  if (!projectId && !serverId) {
+    return { ok: false, error: 'Indiquez projectId ou serverId.' };
+  }
+  try {
+    return withProjectLock(() => {
+      const loaded = loadProjects();
+      if (!loaded.ok) return loaded;
+      if (projectId) {
+        const before = loaded.projects.length;
+        loaded.projects = loaded.projects.filter((project) => project.id !== projectId);
+        if (loaded.projects.length === before) return { ok: false, error: `Projet introuvable : ${projectId}` };
+        persist(loaded.projects);
+        return { ok: true, mode: 'offline', removedProjectId: projectId };
+      }
+      let found = false;
+      for (const project of loaded.projects) {
+        const before = (project.servers || []).length;
+        project.servers = (project.servers || []).filter((server) => server.id !== serverId);
+        if (project.servers.length !== before) found = true;
+      }
+      if (!found) return { ok: false, error: `Serveur introuvable : ${serverId}` };
+      persist(loaded.projects);
+      return { ok: true, mode: 'offline', removedServerId: serverId };
+    });
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+/** Audite les clés .env d'un dossier sans JAMAIS extraire ni retourner aucune valeur. */
+export function auditEnvOffline({ projectId, root } = {}) {
+  let targetRoot = root;
+  let resolvedProject = null;
+  if (!targetRoot && projectId) {
+    const loaded = loadProjects();
+    if (!loaded.ok) return loaded;
+    resolvedProject = loaded.projects.find((p) => p.id === projectId);
+    if (!resolvedProject) return { ok: false, error: `Projet introuvable : ${projectId}` };
+    targetRoot = resolvedProject.root;
+  }
+  if (!targetRoot) return { ok: false, error: 'Indiquez projectId ou root.' };
+  const resolved = path.resolve(targetRoot);
+  if (!existsSync(resolved)) return { ok: false, error: `Dossier introuvable : ${resolved}` };
+
+  const names = readdirSync(resolved)
+    .filter((name) => (name === '.env' || name.startsWith('.env.')) && !name.includes('..'))
+    .filter((name) => {
+      try {
+        return statSync(path.join(resolved, name)).isFile();
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+
+  const files = names.map((file) => {
+    const content = readFileSync(path.join(resolved, file), 'utf8');
+    const seen = new Set();
+    const keys = [];
+    const emptyKeys = [];
+    const duplicateSet = new Set();
+    for (const rawLine of content.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const line = trimmed.startsWith('export ') ? trimmed.slice(7).trimStart() : trimmed;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      if (!/^[A-Za-z0-9_.-]+$/.test(key)) continue;
+      if (seen.has(key)) duplicateSet.add(key);
+      else {
+        seen.add(key);
+        keys.push(key);
+      }
+      const rawVal = line.slice(eq + 1).trim();
+      const unquoted =
+        (rawVal.startsWith('"') && rawVal.endsWith('"') && rawVal.length >= 2) ||
+        (rawVal.startsWith("'") && rawVal.endsWith("'") && rawVal.length >= 2)
+          ? rawVal.slice(1, -1)
+          : rawVal;
+      if (!unquoted.trim()) emptyKeys.push(key);
+    }
+    return {
+      file,
+      keys,
+      emptyKeys,
+      duplicateKeys: [...duplicateSet].sort(),
+      keyCount: keys.length,
+    };
+  });
+
+  const templateNames = new Set(['.env.example', '.env.sample', '.env.template']);
+  const example = files.find((item) => templateNames.has(item.file));
+  const envKeySet = new Set(
+    files.filter((item) => !templateNames.has(item.file)).flatMap((item) => item.keys),
+  );
+  const missingFromEnv = example ? example.keys.filter((key) => !envKeySet.has(key)) : [];
+
+  return {
+    ok: true,
+    mode: 'offline',
+    projectId: resolvedProject?.id ?? null,
+    projectName: resolvedProject?.name ?? path.basename(resolved),
+    audit: {
+      files,
+      exampleFile: example?.file ?? null,
+      missingFromEnv,
+    },
+  };
+}
+
 const tools = [
   {
+    name: 'sprint_status',
+    description: 'Retourne l’état de Sprint (mode direct ou hors ligne, version, serveurs actifs, CPU/RAM, tunnels et autorisation de contrôle).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'sprint_list',
-    description: 'Liste les projets déjà branchés dans Sprint, sans leurs variables d’environnement.',
+    description: 'Liste les projets et serveurs branchés dans Sprint (état en direct, PID, CPU/RAM, tunnel et clés .env sans aucune valeur).',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'sprint_inspect',
-    description: 'Lit un dossier et dit quelle commande et quel port Sprint doit utiliser. N’écrit rien.',
+    description: 'Analyse un dossier local (framework, commande, port, branche git) sans rien modifier.',
     inputSchema: {
       type: 'object',
       properties: { root: { type: 'string', description: 'Chemin absolu du dossier du projet.' } },
@@ -386,44 +700,500 @@ const tools = [
   },
   {
     name: 'sprint_connect',
-    description: 'Branche un dossier dans Sprint. Relit la commande et le port dans le projet, refuse un fichier illisible, et ne crée pas de doublon si le dossier est déjà branché.',
+    description: 'Branche un dossier dans Sprint ou met à jour son premier serveur sans créer de doublon.',
     inputSchema: {
       type: 'object',
       properties: {
         root: { type: 'string', description: 'Chemin absolu du dossier du projet.' },
         name: { type: 'string', description: 'Nom affiché. Par défaut, le nom du dossier.' },
-        command: { type: 'string', description: 'Commande explicite. Sans cet argument, Sprint utilise celle détectée.' },
-        port: { type: 'integer', minimum: 0, maximum: 65535, description: 'Port explicite. Indiquez 0 pour un serveur sans port. Par défaut, le port est détecté.' },
+        command: { type: 'string', description: 'Commande explicite. Par défaut détectée dans le projet.' },
+        port: { type: 'integer', minimum: 0, maximum: 65535, description: 'Port explicite (0 = sans port). Par défaut détecté.' },
         serverName: { type: 'string', description: 'Nom du serveur. Défaut : dev.' },
       },
       required: ['root'],
       additionalProperties: false,
     },
   },
+  {
+    name: 'sprint_add_server',
+    description: 'Ajoute un serveur supplémentaire (ex. API, worker) à un projet déjà enregistré dans Sprint.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Identifiant du projet existant (ex. prj_...).' },
+        name: { type: 'string', description: 'Nom du serveur (ex. API, Frontend, Worker).' },
+        command: { type: 'string', description: 'Commande de lancement (ex. npm run api).' },
+        port: { type: 'integer', minimum: 0, maximum: 65535, description: 'Port TCP (0 = sans port).' },
+        ramLimit: { type: ['integer', 'null'], minimum: 1, description: 'Limite RAM en Mo (défaut 500, ou null pour désactiver).' },
+      },
+      required: ['projectId', 'name', 'command'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_update_server',
+    description: 'Modifie la configuration d’un serveur existant (nom, commande, port ou limite RAM en Mo).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        serverId: { type: 'string', description: 'Identifiant du serveur (ex. srv_...).' },
+        name: { type: 'string' },
+        command: { type: 'string' },
+        port: { type: 'integer', minimum: 0, maximum: 65535 },
+        ramLimit: { type: ['integer', 'null'], minimum: 1, description: 'Limite RAM en Mo ou null pour désactiver.' },
+      },
+      required: ['serverId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_disconnect',
+    description: 'Retire un projet (projectId) ou un serveur (serverId) de Sprint (arrête d’abord les serveurs actifs si Sprint est ouvert).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Identifiant du projet à retirer.' },
+        serverId: { type: 'string', description: 'Identifiant du serveur à retirer.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_start',
+    description: 'Démarre un serveur déjà enregistré dans Sprint. Nécessite Sprint ouvert et le contrôle IA activé.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        serverId: { type: 'string', description: 'Identifiant du serveur à démarrer.' },
+        waitForPortMs: { type: 'integer', minimum: 0, maximum: 15000, description: 'Attend jusqu’à N ms que le port TCP réponde.' },
+      },
+      required: ['serverId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_stop',
+    description: 'Arrête un serveur en cours d’exécution dans Sprint.',
+    inputSchema: {
+      type: 'object',
+      properties: { serverId: { type: 'string', description: 'Identifiant du serveur à arrêter.' } },
+      required: ['serverId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_restart',
+    description: 'Redémarre proprement un serveur enregistré dans Sprint.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        serverId: { type: 'string', description: 'Identifiant du serveur à redémarrer.' },
+        waitForPortMs: { type: 'integer', minimum: 0, maximum: 15000, description: 'Attend jusqu’à N ms que le port TCP réponde.' },
+      },
+      required: ['serverId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_logs',
+    description: 'Lit les dernières lignes de logs d’un serveur (y compris après un crash) avec filtres erreurs, flux et recherche.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        serverId: { type: 'string', description: 'Identifiant du serveur.' },
+        lines: { type: 'integer', minimum: 1, maximum: 500, description: 'Nombre de lignes (défaut 100, max 500).' },
+        stream: { type: 'string', enum: ['all', 'stdout', 'stderr'], description: 'Filtrer par flux.' },
+        onlyErrors: { type: 'boolean', description: 'Ne renvoyer que les lignes contenant une erreur.' },
+        search: { type: 'string', description: 'Filtre texte insensible à la casse.' },
+        sinceSeq: { type: 'integer', minimum: 0, description: 'Ne renvoyer que les lignes postérieures à ce numéro de séquence.' },
+        stripAnsi: { type: 'boolean', description: 'Nettoie les codes couleur ANSI (défaut true).' },
+      },
+      required: ['serverId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_ports',
+    description: 'Liste les ports TCP actifs en écoute sur la machine et indique les projets Sprint correspondants.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        port: { type: 'integer', minimum: 1, maximum: 65535, description: 'Optionnel : filtrer sur un port précis.' },
+        includeSystem: { type: 'boolean', description: 'Inclure les processus système Windows protégés (défaut false).' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_kill_port',
+    description: 'Libère un port TCP en arrêtant le processus associé (port + pid obligatoires ; refuse tout processus système protégé).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        port: { type: 'integer', minimum: 1, maximum: 65535 },
+        pid: { type: 'integer', minimum: 5 },
+      },
+      required: ['port', 'pid'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_env_audit',
+    description: 'Audite les clés des fichiers .env d’un projet (clés présentes, vides, doublons, manquantes vs .env.example) sans JAMAIS lire ni exposer de valeur secrète.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Identifiant d’un projet enregistré dans Sprint.' },
+        root: { type: 'string', description: 'Ou chemin absolu d’un dossier local.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sprint_tunnel',
+    description: 'Liste, ouvre ou ferme un tunnel public HTTPS localtunnel pour un port local.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'start', 'stop'], description: 'Action à effectuer (défaut list).' },
+        port: { type: 'integer', minimum: 1, maximum: 65535, description: 'Port local (obligatoire pour start/stop).' },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
-function callTool(name, args) {
-  if (name === 'sprint_list') return listProjects();
-  if (name === 'sprint_inspect') return inspectProject(args.root);
-  if (name === 'sprint_connect') return connectProject(args);
-  return { ok: false, error: `Outil inconnu : ${name}` };
+const resources = [
+  {
+    uri: 'sprint://status',
+    name: 'État de Sprint',
+    description: 'Santé du pont local, nombre de projets/serveurs actifs et métriques CPU/RAM.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'sprint://projects',
+    name: 'Catalogue des projets Sprint',
+    description: 'Projets et serveurs enregistrés (avec état live si Sprint est ouvert, sans valeurs .env).',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'sprint://ports',
+    name: 'Ports TCP en écoute',
+    description: 'Ports TCP ouverts sur la machine et correspondance avec les serveurs Sprint.',
+    mimeType: 'application/json',
+  },
+];
+
+const resourceTemplates = [
+  {
+    uriTemplate: 'sprint://servers/{serverId}/logs',
+    name: 'Logs récents d’un serveur',
+    description: '100 dernières lignes nettoyées d’un serveur supervisé par Sprint.',
+    mimeType: 'application/json',
+  },
+  {
+    uriTemplate: 'sprint://projects/{projectId}/env-keys',
+    name: 'Audit des clés .env d’un projet',
+    description: 'Liste des clés présentes, vides et manquantes sans jamais exposer aucune valeur.',
+    mimeType: 'application/json',
+  },
+];
+
+const prompts = [
+  {
+    name: 'diagnose-server',
+    description: 'Diagnostique un serveur qui plante ou ne répond plus (statut, logs d’erreur, ports et audit .env).',
+    arguments: [{ name: 'serverId', description: 'Identifiant du serveur (ex. srv_...).', required: true }],
+  },
+  {
+    name: 'onboard-project',
+    description: 'Inspecte un dossier local, vérifie ses variables .env, le branche dans Sprint et le démarre.',
+    arguments: [{ name: 'root', description: 'Chemin absolu du dossier projet.', required: true }],
+  },
+  {
+    name: 'resolve-port-conflict',
+    description: 'Identifie le processus qui bloque un port TCP et propose de le libérer ou de déplacer le serveur.',
+    arguments: [{ name: 'port', description: 'Numéro de port TCP en conflit.', required: true }],
+  },
+];
+
+async function callTool(name, args = {}) {
+  switch (name) {
+    case 'sprint_status': {
+      const live = await bridgeRequest('GET', '/v1/status');
+      if (!live.bridgeUnavailable) return live;
+      const offline = listProjects();
+      const count = offline.ok ? offline.projects.length : 0;
+      const serversCount = offline.ok
+        ? offline.projects.reduce((sum, p) => sum + (p.servers || []).length, 0)
+        : 0;
+      return {
+        ok: true,
+        mode: 'offline',
+        version: PACKAGE_VERSION,
+        projectsCount: count,
+        serversCount,
+        activeServersCount: 0,
+        note: 'Sprint desktop est fermé ou le pont MCP est désactivé. Seuls les outils catalogue et env_audit sont disponibles hors ligne.',
+      };
+    }
+
+    case 'sprint_list': {
+      const live = await bridgeRequest('GET', '/v1/projects');
+      if (!live.bridgeUnavailable) return live;
+      return listProjects();
+    }
+
+    case 'sprint_inspect':
+      return inspectProject(args.root);
+
+    case 'sprint_connect': {
+      const inspected = args.root ? inspectProject(args.root) : null;
+      const body = inspected?.ok
+        ? {
+            ...args,
+            command: args.command ?? inspected.command,
+            port: args.port ?? inspected.port,
+          }
+        : args;
+      const live = await bridgeRequest('POST', '/v1/projects/connect', { body });
+      if (!live.bridgeUnavailable) return live;
+      return connectProject(args);
+    }
+
+    case 'sprint_add_server': {
+      if (!args.projectId) return { ok: false, error: 'projectId est obligatoire.' };
+      const { projectId, ...payload } = args;
+      const live = await bridgeRequest('POST', `/v1/projects/${encodeURIComponent(projectId)}/servers`, {
+        body: payload,
+      });
+      if (!live.bridgeUnavailable) return live;
+      return addServerOffline(args);
+    }
+
+    case 'sprint_update_server': {
+      if (!args.serverId) return { ok: false, error: 'serverId est obligatoire.' };
+      const { serverId, ...patch } = args;
+      const live = await bridgeRequest('PATCH', `/v1/servers/${encodeURIComponent(serverId)}`, { body: patch });
+      if (!live.bridgeUnavailable) return live;
+      return updateServerOffline(args);
+    }
+
+    case 'sprint_disconnect': {
+      if (!args.projectId && !args.serverId) {
+        return { ok: false, error: 'Indiquez projectId ou serverId.' };
+      }
+      const route = args.projectId
+        ? `/v1/projects/${encodeURIComponent(args.projectId)}`
+        : `/v1/servers/${encodeURIComponent(args.serverId)}`;
+      const live = await bridgeRequest('DELETE', route);
+      if (!live.bridgeUnavailable) return live;
+      return disconnectOffline(args);
+    }
+
+    case 'sprint_start': {
+      if (!args.serverId) return { ok: false, error: 'serverId est obligatoire.' };
+      const waitMs = Math.min(15000, Math.max(0, Number(args.waitForPortMs) || 0));
+      return bridgeRequest('POST', `/v1/servers/${encodeURIComponent(args.serverId)}/start`, {
+        body: { waitForPortMs: waitMs },
+        timeoutMs: waitMs + 4000,
+      });
+    }
+
+    case 'sprint_stop': {
+      if (!args.serverId) return { ok: false, error: 'serverId est obligatoire.' };
+      return bridgeRequest('POST', `/v1/servers/${encodeURIComponent(args.serverId)}/stop`, {
+        body: {},
+        timeoutMs: 6000,
+      });
+    }
+
+    case 'sprint_restart': {
+      if (!args.serverId) return { ok: false, error: 'serverId est obligatoire.' };
+      const waitMs = Math.min(15000, Math.max(0, Number(args.waitForPortMs) || 0));
+      return bridgeRequest('POST', `/v1/servers/${encodeURIComponent(args.serverId)}/restart`, {
+        body: { waitForPortMs: waitMs },
+        timeoutMs: waitMs + 6000,
+      });
+    }
+
+    case 'sprint_logs': {
+      if (!args.serverId) return { ok: false, error: 'serverId est obligatoire.' };
+      const qs = new URLSearchParams();
+      if (args.lines != null) qs.set('lines', String(args.lines));
+      if (args.stream) qs.set('stream', String(args.stream));
+      if (args.onlyErrors) qs.set('onlyErrors', 'true');
+      if (args.search) qs.set('search', String(args.search));
+      if (args.sinceSeq != null) qs.set('sinceSeq', String(args.sinceSeq));
+      if (args.stripAnsi === false) qs.set('stripAnsi', 'false');
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return bridgeRequest('GET', `/v1/servers/${encodeURIComponent(args.serverId)}/logs${suffix}`);
+    }
+
+    case 'sprint_ports': {
+      const live = await bridgeRequest('GET', '/v1/ports');
+      if (!live.ok) return live;
+      let list = Array.isArray(live.ports) ? live.ports : [];
+      if (!args.includeSystem) list = list.filter((entry) => !entry.protected);
+      if (args.port != null) list = list.filter((entry) => entry.port === Number(args.port));
+      return { ok: true, mode: 'live', count: list.length, ports: list };
+    }
+
+    case 'sprint_kill_port': {
+      if (!args.port || !args.pid) return { ok: false, error: 'port et pid sont obligatoires.' };
+      return bridgeRequest('POST', '/v1/ports/kill', {
+        body: { port: Number(args.port), pid: Number(args.pid) },
+        timeoutMs: 6000,
+      });
+    }
+
+    case 'sprint_env_audit': {
+      if (args.projectId && !args.root) {
+        const live = await bridgeRequest('GET', `/v1/projects/${encodeURIComponent(args.projectId)}/env-audit`);
+        if (!live.bridgeUnavailable) return live;
+      }
+      return auditEnvOffline(args);
+    }
+
+    case 'sprint_tunnel': {
+      const action = args.action || 'list';
+      if (action === 'list') return bridgeRequest('GET', '/v1/tunnels');
+      if (!args.port) return { ok: false, error: 'Le numéro de port est obligatoire pour démarrer ou arrêter un tunnel.' };
+      if (action === 'start') {
+        return bridgeRequest('POST', '/v1/tunnels/start', {
+          body: { port: Number(args.port) },
+          timeoutMs: 24000,
+        });
+      }
+      if (action === 'stop') {
+        return bridgeRequest('POST', '/v1/tunnels/stop', {
+          body: { port: Number(args.port) },
+          timeoutMs: 6000,
+        });
+      }
+      return { ok: false, error: `Action de tunnel inconnue : ${action}` };
+    }
+
+    default:
+      return { ok: false, error: `Outil inconnu : ${name}` };
+  }
+}
+
+async function readResource(uri) {
+  if (uri === 'sprint://status') {
+    const data = await callTool('sprint_status', {});
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+  }
+  if (uri === 'sprint://projects') {
+    const data = await callTool('sprint_list', {});
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+  }
+  if (uri === 'sprint://ports') {
+    const data = await callTool('sprint_ports', { includeSystem: false });
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+  }
+  const logsMatch = /^sprint:\/\/servers\/([^/]+)\/logs$/.exec(uri);
+  if (logsMatch) {
+    const serverId = decodeURIComponent(logsMatch[1]);
+    const data = await callTool('sprint_logs', { serverId, lines: 100 });
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+  }
+  const envMatch = /^sprint:\/\/projects\/([^/]+)\/env-keys$/.exec(uri);
+  if (envMatch) {
+    const projectId = decodeURIComponent(envMatch[1]);
+    const data = await callTool('sprint_env_audit', { projectId });
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+  }
+  throw new Error(`Ressource inconnue : ${uri}`);
+}
+
+function getPrompt(name, args = {}) {
+  if (name === 'diagnose-server') {
+    const serverId = args.serverId || '<serverId>';
+    return {
+      description: `Diagnostic complet du serveur ${serverId}`,
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: [
+              `Diagnostique le serveur Sprint \`${serverId}\` en suivant ces étapes :`,
+              '1. Appelle `sprint_list` pour récupérer sa configuration (commande, port, dossier, dernier code de sortie).',
+              `2. Appelle \`sprint_logs\` sur \`${serverId}\` avec \`onlyErrors: true\` puis les 80 dernières lignes.`,
+              '3. Vérifie avec `sprint_ports` si un autre processus occupe son port.',
+              '4. Appelle `sprint_env_audit` sur son projet pour repérer d’éventuelles clés manquantes ou vides.',
+              '5. Résume la cause probable et propose l’action corrective (ex. `sprint_kill_port`, `sprint_restart` ou correction dans le code).',
+            ].join('\n'),
+          },
+        },
+      ],
+    };
+  }
+  if (name === 'onboard-project') {
+    const root = args.root || '<chemin_absolu>';
+    return {
+      description: `Intégration du dossier ${root} dans Sprint`,
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: [
+              `Branche le projet situé dans \`${root}\` dans Sprint :`,
+              `1. Appelle \`sprint_inspect\` sur \`${root}\` pour détecter framework, commande et port.`,
+              `2. Appelle \`sprint_env_audit\` sur \`${root}\` pour signaler d’éventuelles clés manquantes par rapport à .env.example.`,
+              `3. Appelle \`sprint_connect\` avec \`root: "${root}"\`.`,
+              '4. Si l’utilisateur le demande, démarre le serveur avec `sprint_start` (`waitForPortMs: 8000`) et vérifie ses logs.',
+            ].join('\n'),
+          },
+        },
+      ],
+    };
+  }
+  if (name === 'resolve-port-conflict') {
+    const port = args.port || '<port>';
+    return {
+      description: `Résolution du conflit sur le port ${port}`,
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: [
+              `Le port TCP \`${port}\` est occupé :`,
+              `1. Appelle \`sprint_ports\` avec \`port: ${port}\` et \`includeSystem: true\`.`,
+              '2. Si le processus n’est pas protégé, demande confirmation ou appelle `sprint_kill_port` avec le `port` et le `pid` exacts.',
+              '3. Si le processus est protégé ou doit rester ouvert, propose de changer le port du serveur Sprint avec `sprint_update_server`.',
+            ].join('\n'),
+          },
+        },
+      ],
+    };
+  }
+  throw new Error(`Prompt inconnu : ${name}`);
 }
 
 function reply(id, result) {
   process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
 }
 
-function fail(id, message) {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message } })}\n`);
+function fail(id, message, code = -32603) {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } })}\n`);
 }
 
-function handle(message) {
+async function handle(message) {
+  if (!message || typeof message !== 'object') return;
   if (message.method === 'notifications/initialized' || message.method === 'notifications/cancelled') return;
   if (message.method === 'initialize') {
     reply(message.id, {
       protocolVersion: '2024-11-05',
-      capabilities: { tools: {} },
-      serverInfo: { name: 'sprint', version: '0.5.17' },
+      capabilities: {
+        tools: {},
+        resources: {},
+        prompts: {},
+      },
+      serverInfo: { name: 'sprint', version: PACKAGE_VERSION },
       instructions: INSTRUCTIONS,
     });
     return;
@@ -433,31 +1203,65 @@ function handle(message) {
     return;
   }
   if (message.method === 'tools/call') {
-    const result = callTool(message.params?.name, message.params?.arguments || {});
+    const result = await callTool(message.params?.name, message.params?.arguments || {});
     reply(message.id, {
       content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       isError: result.ok === false,
     });
     return;
   }
+  if (message.method === 'resources/list') {
+    reply(message.id, { resources });
+    return;
+  }
+  if (message.method === 'resources/templates/list') {
+    reply(message.id, { resourceTemplates });
+    return;
+  }
+  if (message.method === 'resources/read') {
+    try {
+      const result = await readResource(message.params?.uri);
+      reply(message.id, result);
+    } catch (error) {
+      fail(message.id, error.message, -32602);
+    }
+    return;
+  }
+  if (message.method === 'prompts/list') {
+    reply(message.id, { prompts });
+    return;
+  }
+  if (message.method === 'prompts/get') {
+    try {
+      const result = getPrompt(message.params?.name, message.params?.arguments || {});
+      reply(message.id, result);
+    } catch (error) {
+      fail(message.id, error.message, -32602);
+    }
+    return;
+  }
   if (message.method === 'ping') {
     reply(message.id, {});
     return;
   }
-  if (message.id != null) fail(message.id, `Méthode non gérée : ${message.method}`);
+  if (message.id != null) fail(message.id, `Méthode non gérée : ${message.method}`, -32601);
 }
 
 const isDirectRun = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isDirectRun) {
   const input = createInterface({ input: process.stdin });
+  let queue = Promise.resolve();
   input.on('line', (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
-    try {
-      handle(JSON.parse(trimmed));
-    } catch (error) {
-      process.stderr.write(`${error.message}\n`);
-    }
+    queue = queue
+      .then(async () => {
+        const parsed = JSON.parse(trimmed);
+        await handle(parsed);
+      })
+      .catch((error) => {
+        process.stderr.write(`${error.message}\n`);
+      });
   });
 }

@@ -7,14 +7,8 @@ static CONFIG_WRITE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
-    #[serde(default = "default_hex")]
-    pub custom_hex: String,
-    #[serde(default = "default_true")]
-    pub canvas_bg: bool,
     #[serde(default = "default_false")]
     pub auto_restart: bool,
-    #[serde(default = "default_true")]
-    pub hide_stopped_servers: bool,
     #[serde(default = "default_true")]
     pub clean_ansi_logs: bool,
     #[serde(default = "default_true")]
@@ -27,11 +21,12 @@ pub struct AppSettings {
     pub global_shortcut: String,
     #[serde(default = "default_false")]
     pub autostart: bool,
+    #[serde(default = "default_true")]
+    pub mcp_bridge_enabled: bool,
+    #[serde(default = "default_true")]
+    pub mcp_allow_control: bool,
 }
 
-fn default_hex() -> String {
-    "#a855f7".to_string()
-}
 fn default_shortcut() -> String {
     "Ctrl+Alt+P".to_string()
 }
@@ -45,16 +40,15 @@ fn default_false() -> bool {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            custom_hex: default_hex(),
-            canvas_bg: true,
             auto_restart: false,
-            hide_stopped_servers: true,
             clean_ansi_logs: true,
             minimize_to_tray: true,
             notif_windows: true,
             notif_app: true,
             global_shortcut: default_shortcut(),
             autostart: false,
+            mcp_bridge_enabled: true,
+            mcp_allow_control: true,
         }
     }
 }
@@ -130,6 +124,14 @@ fn ram_limit_patch<'de, D: serde::Deserializer<'de>>(
 }
 
 pub fn get_config_dir() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("SPRINT_CONFIG_DIR") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            let dir = PathBuf::from(trimmed);
+            let _ = fs::create_dir_all(&dir);
+            return dir;
+        }
+    }
     let base = dirs_next::config_dir().unwrap_or_else(|| PathBuf::from("."));
     let dir = base.join("sprint");
     if !dir.exists() {
@@ -163,6 +165,10 @@ pub fn get_settings_file() -> PathBuf {
 
 pub fn get_crash_log_file() -> PathBuf {
     get_config_dir().join("crash.log")
+}
+
+pub fn get_bridge_file() -> PathBuf {
+    get_config_dir().join("bridge.json")
 }
 
 /// Écriture atomique : écrit dans un fichier temporaire puis renomme.
@@ -393,21 +399,37 @@ pub fn get_shortcut_file() -> PathBuf {
     get_config_dir().join("shortcut.txt")
 }
 
-pub fn load_saved_shortcut() -> String {
+fn load_legacy_shortcut() -> Option<String> {
     let file = get_shortcut_file();
     if file.exists() {
         if let Ok(content) = fs::read_to_string(&file) {
             let trimmed = content.trim();
             if !trimmed.is_empty() {
-                return trimmed.to_string();
+                return Some(trimmed.to_string());
             }
         }
     }
-    "Ctrl+Alt+P".to_string()
+    None
+}
+
+pub fn load_saved_shortcut() -> String {
+    let settings = load_settings();
+    let trimmed = settings.global_shortcut.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    load_legacy_shortcut().unwrap_or_else(default_shortcut)
 }
 
 pub fn save_saved_shortcut(shortcut: &str) -> Result<(), String> {
-    atomic_write(&get_shortcut_file(), shortcut)
+    let mut settings = load_settings();
+    settings.global_shortcut = shortcut.to_string();
+    save_settings(&settings)?;
+    let legacy = get_shortcut_file();
+    if legacy.exists() {
+        let _ = fs::remove_file(legacy);
+    }
+    Ok(())
 }
 
 pub fn load_settings() -> AppSettings {
@@ -420,7 +442,7 @@ pub fn load_settings() -> AppSettings {
         }
     }
     AppSettings {
-        global_shortcut: load_saved_shortcut(),
+        global_shortcut: load_legacy_shortcut().unwrap_or_else(default_shortcut),
         ..AppSettings::default()
     }
 }

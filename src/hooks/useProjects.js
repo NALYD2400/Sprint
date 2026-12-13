@@ -46,6 +46,7 @@ export function useProjects() {
         return resolved;
       }),
     }));
+    if (JSON.stringify(next) === JSON.stringify(projectsRef.current)) return;
     projectsRef.current = next;
     setProjects(next);
   };
@@ -133,6 +134,10 @@ export function useProjects() {
         else unlisteners.push(unsubscribe);
       }).catch((error) => console.warn('Abonnement Tauri impossible:', error));
     };
+
+    track(subscribeTauri('projects-changed', () => {
+      if (!disposed) fetchProjects();
+    }));
 
     track(subscribeTauri('server-guard-restart', (event) => {
       if (disposed) return;

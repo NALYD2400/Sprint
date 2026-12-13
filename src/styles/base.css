@@ -382,7 +382,6 @@ select:focus {
   .animate-slideUp,
   .live-dot,
   .sprint-loader-arc,
-  .sprint-loader-core,
   .page-enter,
   .settings-section-enter,
   .projects-filter-transition,
@@ -408,18 +407,6 @@ select:focus {
   box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.8);
   overflow: hidden;
   width: 100%;
-}
-
-.glass-card {
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  transition:
-    border-color 0.15s ease,
-    background-color 0.15s ease;
-}
-.glass-card:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-3);
 }
 
 /* ---------- Classes d'accent dynamique ---------- */
@@ -585,9 +572,6 @@ select optgroup {
 :root[data-theme='light'] .modal-panel {
   box-shadow: 0 24px 64px -12px rgba(20, 20, 40, 0.28);
 }
-:root[data-theme='light'] .glass-card {
-  box-shadow: 0 1px 2px rgba(20, 20, 40, 0.05);
-}
 :root[data-theme='light'] ::-webkit-scrollbar-thumb {
   background: rgba(20, 20, 40, 0.22);
   background-clip: content-box;
@@ -644,6 +628,93 @@ select optgroup {
   }
   :root[data-theme='light'] .btn:hover {
     background: #f0f0f4;
+  }
+  .confirm-dialog-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--line);
+    background: color-mix(in srgb, var(--surface-1) 65%, transparent);
+  }
+  .confirm-dialog-footer .btn,
+  .confirm-action-btn {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, filter 0.15s ease;
+  }
+  .confirm-action-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .confirm-danger-btn {
+    background: rgba(225, 29, 72, 0.86);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .confirm-danger-btn:hover:not(:disabled) {
+    background: #e11d48;
+  }
+  :root[data-theme='light'] .confirm-danger-btn {
+    background: #dc2626;
+    border-color: rgba(0, 0, 0, 0.08);
+  }
+  :root[data-theme='light'] .confirm-danger-btn:hover:not(:disabled) {
+    background: #b91c1c;
+  }
+  .confirm-details-card {
+    display: grid;
+    gap: 8px;
+    padding: 11px 13px;
+    border-radius: 11px;
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+    font-size: 12.5px;
+  }
+  .confirm-detail-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+  .confirm-detail-label {
+    color: var(--text-lo);
+    font-size: 11.5px;
+    flex: none;
+  }
+  .confirm-detail-value {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    color: var(--text-hi);
+    font-weight: 500;
+    min-width: 0;
+  }
+  .confirm-detail-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 21px;
+    padding: 0 7px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--text-mid);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
   }
   kbd.key {
     display: inline-flex;

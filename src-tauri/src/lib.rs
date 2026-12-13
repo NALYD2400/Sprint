@@ -1,5 +1,6 @@
 pub mod config_store;
 mod env_files;
+mod mcp_bridge;
 mod port_inspector;
 mod process_manager;
 mod project_icons;
@@ -17,7 +18,6 @@ use config_store::{
     change_projects, load_projects, load_settings, save_projects, save_settings, AppSettings,
     ProjectChange, ProjectConfig,
 };
-use parking_lot::Mutex;
 use process_manager::ProcessManager;
 use project_scanner::{detect_stack, get_git_branch, DetectedStack};
 use pty_manager::{list_available_shells, PtyManager, ShellProfile};
@@ -30,14 +30,16 @@ pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub struct AppState {
     pub process_manager: ProcessManager,
     pub pty_manager: PtyManager,
+    pub latest_metrics: std::sync::Arc<parking_lot::Mutex<Option<system_metrics::SystemMetricsPayload>>>,
+    pub mcp_bridge: mcp_bridge::McpBridgeManager,
 }
 
 pub(crate) fn shutdown_all_managed_processes(app: &AppHandle) -> Result<(), String> {
     tunnel::stop_all_tunnels()?;
-    let state = app.state::<Mutex<AppState>>();
-    let guard = state.lock();
-    guard.pty_manager.kill_all();
-    guard.process_manager.stop_all_servers();
+    let state = app.state::<AppState>();
+    state.mcp_bridge.stop();
+    state.pty_manager.kill_all();
+    state.process_manager.stop_all_servers();
     Ok(())
 }
 
@@ -72,8 +74,7 @@ fn present_projects(app: &AppHandle, mut projects: Vec<ProjectConfig>) -> Vec<Pr
     }
 
     let active = app
-        .state::<Mutex<AppState>>()
-        .lock()
+        .state::<AppState>()
         .process_manager
         .get_active_pids();
     for server in projects.iter_mut().flat_map(|project| &mut project.servers) {
@@ -120,13 +121,22 @@ fn get_settings_cmd() -> AppSettings {
 }
 
 #[tauri::command]
-fn save_settings_cmd(settings: AppSettings) -> Result<(), String> {
-    save_settings(&settings)
+fn save_settings_cmd(app: AppHandle, settings: AppSettings) -> Result<(), String> {
+    save_settings(&settings)?;
+    if let Some(state) = app.try_state::<AppState>() {
+        if settings.mcp_bridge_enabled {
+            if let Err(err) = state.mcp_bridge.start(app.clone()) {
+                eprintln!("Sprint MCP bridge: {err}");
+            }
+        } else {
+            state.mcp_bridge.stop();
+        }
+    }
+    Ok(())
 }
 
 /// Chemin absolu de `mcp/server.mjs`, résolu depuis le dépôt ou le binaire.
-#[tauri::command]
-fn mcp_server_path_cmd() -> Result<String, String> {
+pub(crate) fn resolve_mcp_server_path() -> Result<String, String> {
     let relative = std::path::Path::new("mcp").join("server.mjs");
     let mut candidates = Vec::new();
 
@@ -161,6 +171,11 @@ fn mcp_server_path_cmd() -> Result<String, String> {
     Err("Le fichier mcp/server.mjs est introuvable à côté de Sprint.".into())
 }
 
+#[tauri::command]
+fn mcp_server_path_cmd() -> Result<String, String> {
+    resolve_mcp_server_path()
+}
+
 fn display_existing_path(path: &std::path::Path) -> String {
     let absolute = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let text = absolute.to_string_lossy();
@@ -177,22 +192,22 @@ fn detect_stack_cmd(path: String) -> DetectedStack {
 #[tauri::command]
 fn start_server_cmd(
     app: AppHandle,
-    state: State<'_, Mutex<AppState>>,
+    state: State<'_, AppState>,
     server_id: String,
     cwd: String,
     command: String,
     env: Option<HashMap<String, String>>,
 ) -> Result<u32, String> {
-    let process_mgr = &state.lock().process_manager;
-    process_mgr.start_server(app, server_id, cwd, command, env.unwrap_or_default())
+    state
+        .process_manager
+        .start_server(app, server_id, cwd, command, env.unwrap_or_default())
 }
 
 #[tauri::command]
 async fn stop_server_cmd(app: AppHandle, server_id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Mutex<AppState>>();
-        let result = state.lock().process_manager.stop_server(&app, &server_id);
-        result
+        let state = app.state::<AppState>();
+        state.process_manager.stop_server(&app, &server_id)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -204,43 +219,46 @@ fn list_available_shells_cmd() -> Vec<ShellProfile> {
 }
 
 #[tauri::command]
-fn pty_spawn_cmd(
+async fn pty_spawn_cmd(
     app: AppHandle,
-    state: State<'_, Mutex<AppState>>,
     session_id: String,
     shell_id: String,
     cwd: Option<String>,
     cols: u16,
     rows: u16,
 ) -> Result<Option<u32>, String> {
-    let mgr = &state.lock().pty_manager;
-    mgr.spawn_session(app, session_id, shell_id, cwd, cols, rows)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state
+            .pty_manager
+            .spawn_session(app.clone(), session_id, shell_id, cwd, cols, rows)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 fn pty_write_cmd(
-    state: State<'_, Mutex<AppState>>,
+    state: State<'_, AppState>,
     session_id: String,
     data: String,
 ) -> Result<(), String> {
-    let mgr = &state.lock().pty_manager;
-    mgr.write(&session_id, &data)
+    state.pty_manager.write(&session_id, &data)
 }
 
 #[tauri::command]
 fn pty_resize_cmd(
-    state: State<'_, Mutex<AppState>>,
+    state: State<'_, AppState>,
     session_id: String,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    let mgr = &state.lock().pty_manager;
-    mgr.resize(&session_id, cols, rows)
+    state.pty_manager.resize(&session_id, cols, rows)
 }
 
 #[tauri::command]
-fn pty_kill_cmd(state: State<'_, Mutex<AppState>>, session_id: String) {
-    state.lock().pty_manager.kill_session(&session_id);
+fn pty_kill_cmd(state: State<'_, AppState>, session_id: String) {
+    state.pty_manager.kill_session(&session_id);
 }
 
 fn app_context() -> tauri::Context<tauri::Wry> {
@@ -248,6 +266,7 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 }
 
 pub fn run() {
+    system::install_panic_hook();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
@@ -263,10 +282,12 @@ pub fn run() {
             Some(vec!["--autostart"]),
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .manage(Mutex::new(AppState {
+        .manage(AppState {
             process_manager: ProcessManager::new(),
             pty_manager: PtyManager::new(),
-        }))
+            latest_metrics: std::sync::Arc::new(parking_lot::Mutex::new(None)),
+            mcp_bridge: mcp_bridge::McpBridgeManager::new(),
+        })
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 if cfg!(debug_assertions) {
@@ -276,6 +297,16 @@ pub fn run() {
                 let _ = window.set_focus();
             }
             system_metrics::start_metrics_poller(app.handle().clone());
+
+            if config_store::load_settings().mcp_bridge_enabled {
+                if let Err(err) = app
+                    .state::<AppState>()
+                    .mcp_bridge
+                    .start(app.handle().clone())
+                {
+                    eprintln!("Sprint MCP bridge: {err}");
+                }
+            }
 
             let initial_shortcut = config_store::load_saved_shortcut();
             if let Err(e) = shortcut::register_shortcut_internal(app.handle(), &initial_shortcut) {
@@ -315,6 +346,8 @@ pub fn run() {
             get_settings_cmd,
             save_settings_cmd,
             mcp_server_path_cmd,
+            mcp_bridge::get_mcp_status_cmd,
+            mcp_bridge::test_mcp_server_cmd,
             detect_stack_cmd,
             project_icons::get_project_icons_cmd,
             start_server_cmd,
@@ -336,6 +369,7 @@ pub fn run() {
             system::send_windows_notification,
             system::set_autostart_cmd,
             system::is_autostart_cmd,
+            system::get_diagnostic_report_cmd,
             env_files::list_env_files_cmd,
             env_files::read_env_file,
             env_files::save_env_file,

@@ -68,7 +68,10 @@ function AppShell() {
       >
         <Sidebar
           activeTab={shell.activeTab}
-          setActiveTab={shell.setActiveTab}
+          setActiveTab={(tab) => {
+            if (tab === 'settings') shell.setSettingsSection('interface');
+            shell.setActiveTab(tab);
+          }}
           onOpenUpdateModal={() => shell.setIsUpdateModalOpen(true)}
           updateAvailable={shell.updateAvailable}
           collapsed={shell.prefs.sidebarCollapsed}

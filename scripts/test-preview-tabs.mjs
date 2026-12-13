@@ -2,32 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initialPreviewSelection, syncPreviewTabs } from '../src/screens/preview/previewTabs.js';
 
-test('adds running servers once, keeps selected stopped servers, and removes deleted servers', () => {
+test('keeps explicitly opened tabs and removes deleted servers without auto-adding running ones', () => {
   const servers = [{ id: 'one', state: 'running' }, { id: 'two', state: 'running' }, { id: 'three', state: 'stopped' }];
-  assert.deepEqual(syncPreviewTabs(['three', 'one', 'deleted'], servers, new Set()), ['three', 'one', 'two']);
+  assert.deepEqual(syncPreviewTabs(['three', 'one', 'deleted'], servers), ['three', 'one']);
 });
 
-test('does not reopen a manually closed running tab', () => {
-  const servers = [{ id: 'one', state: 'running' }, { id: 'two', state: 'running' }];
-  assert.deepEqual(syncPreviewTabs(['one'], servers, new Set(['two'])), ['one']);
-  assert.deepEqual(syncPreviewTabs(['one'], servers, new Set()), ['one', 'two']);
-});
-
-test('starts with no tab when nothing is running and nothing was opened', () => {
-  const servers = [{ id: 'idle', state: 'stopped' }, { id: 'other', state: 'stopped' }];
-  assert.deepEqual(initialPreviewSelection(servers, { savedServerId: 'idle' }), { serverId: null, openIds: [] });
+test('starts with no preview tabs when nothing was explicitly opened, even if servers are running', () => {
+  const servers = [{ id: 'live', state: 'running' }, { id: 'idle', state: 'stopped' }];
+  assert.deepEqual(initialPreviewSelection(servers, { savedServerId: 'live' }), { serverId: null, openIds: [] });
   assert.deepEqual(initialPreviewSelection(servers, { savedServerId: 'idle', savedOpenIds: [] }), { serverId: null, openIds: [] });
 });
 
-test('keeps an explicitly opened stopped tab and still reveals running servers', () => {
+test('keeps an explicitly opened tab across reload without injecting other running servers', () => {
   const servers = [{ id: 'idle', state: 'stopped' }, { id: 'live', state: 'running' }];
   assert.deepEqual(
     initialPreviewSelection(servers, { savedServerId: 'idle', savedOpenIds: ['idle'] }),
-    { serverId: 'idle', openIds: ['idle', 'live'] },
-  );
-  assert.deepEqual(
-    initialPreviewSelection(servers, { savedOpenIds: [], dismissed: new Set(['live']) }),
-    { serverId: null, openIds: [] },
+    { serverId: 'idle', openIds: ['idle'] },
   );
 });
 

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import HomeView from '../screens/home/HomeView';
 import ProjectsView from '../screens/projects/ProjectsView';
 import PortsView from '../screens/ports/PortsView';
@@ -19,6 +20,7 @@ export default function WorkspaceMain({ shell }) {
     prefs,
     updatePrefs,
     toggleFavoriteProject,
+    reorderProjects,
     setIsAddModalOpen,
     settingsSection,
     setSettingsSection,
@@ -54,6 +56,14 @@ export default function WorkspaceMain({ shell }) {
     setIsUpdateModalOpen,
   } = shell;
 
+  const [mountedPersistent, setMountedPersistent] = useState({ browser: false, terminal: false });
+  if (!loading && activeTab === 'browser' && !mountedPersistent.browser) {
+    setMountedPersistent((prev) => ({ ...prev, browser: true }));
+  }
+  if (!loading && activeTab === 'terminal' && !mountedPersistent.terminal) {
+    setMountedPersistent((prev) => ({ ...prev, terminal: true }));
+  }
+
   return (
     <main
       id="main-content"
@@ -61,109 +71,148 @@ export default function WorkspaceMain({ shell }) {
       tabIndex={-1}
       className="flex-1 min-w-0 min-h-0 px-6 lg:px-8 py-6 overflow-y-auto outline-none"
     >
-      <ErrorBoundary resetKey={`${activeTab}:logo`} icon={activeTab}>
-        {loading ? (
-          <div className="h-full flex items-center justify-center">
-            <SprintLoader label="Chargement" detail="Préparation de vos projets…" />
-          </div>
-        ) : (
-          <div key={activeTab} className="page-enter">
-            {activeTab === 'dashboard' && (
-              <HomeView
-                projects={projects}
-                projectIcons={projectIcons}
-                onSelectTab={setActiveTab}
-                onAddProject={() => setIsAddModalOpen(true)}
-                onOpenBrowser={handleOpenBrowser}
-                prefs={prefs}
-                onCustomize={() => {
-                  setSettingsSection('dashboard');
-                  setActiveTab('settings');
-                }}
-                onOpenTerminal={handleOpenTerminal}
-              />
-            )}
+      {loading ? (
+        <div className="h-full flex items-center justify-center">
+          <SprintLoader label="Chargement" detail="Préparation de vos projets…" />
+        </div>
+      ) : (
+        <>
+          {activeTab !== 'browser' && activeTab !== 'terminal' && (
+            <ErrorBoundary resetKey={`${activeTab}:logo`} icon={activeTab}>
+              <div key={activeTab} className="page-enter">
+                {activeTab === 'dashboard' && (
+                  <HomeView
+                    projects={projects}
+                    projectIcons={projectIcons}
+                    onSelectTab={setActiveTab}
+                    onAddProject={() => setIsAddModalOpen(true)}
+                    onOpenBrowser={handleOpenBrowser}
+                    prefs={prefs}
+                    onToggleFavorite={toggleFavoriteProject}
+                    onReorderProjects={reorderProjects}
+                    onUpdatePrefs={updatePrefs}
+                    onCustomize={() => {
+                      setSettingsSection('dashboard');
+                      setActiveTab('settings');
+                    }}
+                    onOpenTerminal={handleOpenTerminal}
+                  />
+                )}
 
-            {activeTab === 'projects' && (
-              <ProjectsView
-                projects={projects}
-                projectIcons={projectIcons}
-                saveProjectChange={saveProjectChange}
-                favoriteProjectIds={prefs.favoriteProjectIds}
-                onToggleFavorite={toggleFavoriteProject}
-                onOpenTerminal={handleOpenTerminal}
-                onOpenTerminalFolder={(project) =>
-                  openWindowsTerminal({ project, cwd: project.root })
-                }
-                onOpenBrowser={handleOpenBrowser}
-                onOpenEnvModal={(root) => setEnvModalRoot(root)}
-                onAddProject={() => setIsAddModalOpen(true)}
-                onEditProject={(project) => setEditProjectTarget(project)}
-                onEditServer={({ project, server }) => setServerForm({ mode: 'edit', project, server })}
-                onAddServer={(project) => setServerForm({ mode: 'add', project })}
-              />
-            )}
+                {activeTab === 'projects' && (
+                  <ProjectsView
+                    projects={projects}
+                    projectIcons={projectIcons}
+                    saveProjectChange={saveProjectChange}
+                    favoriteProjectIds={prefs.favoriteProjectIds}
+                    projectOrder={prefs.projectOrder}
+                    onToggleFavorite={toggleFavoriteProject}
+                    onReorderProjects={reorderProjects}
+                    onOpenTerminal={handleOpenTerminal}
+                    onOpenTerminalFolder={(project) =>
+                      openWindowsTerminal({ project, cwd: project.root })
+                    }
+                    onOpenBrowser={handleOpenBrowser}
+                    onOpenEnvModal={(root) => setEnvModalRoot(root)}
+                    onAddProject={() => setIsAddModalOpen(true)}
+                    onEditProject={(project) => setEditProjectTarget(project)}
+                    onEditServer={({ project, server }) =>
+                      setServerForm({ mode: 'edit', project, server })
+                    }
+                    onAddServer={(project) => setServerForm({ mode: 'add', project })}
+                  />
+                )}
 
-            {activeTab === 'browser' && (
-              <BrowserView
-                projects={projects}
-                projectIcons={projectIcons}
-                servers={previewServers}
-                openPreviewIds={openPreviewIds}
-                openPreviewServers={openPreviewServers}
-                activeServerId={activePreviewId}
-                browserTarget={browserTarget}
-                onOpenPreviewTab={(id) => openPreviewTab(id, { navigate: false })}
-                onTargetConsumed={consumeBrowserTarget}
-                sidebarCollapsed={prefs.sidebarCollapsed}
-                onSelectTab={(tab, serverId) => {
-                  if (tab === 'terminal' && serverId) handleOpenTerminal(serverId);
-                  else setActiveTab(tab);
-                }}
-              />
-            )}
+                {activeTab === 'ports' && (
+                  <PortsView
+                    projects={projects}
+                    projectIcons={projectIcons}
+                    onOpenBrowser={handleOpenBrowser}
+                    onOpenTerminal={handleOpenTerminal}
+                  />
+                )}
 
-            {activeTab === 'ports' && <PortsView projects={projects} projectIcons={projectIcons} />}
+                {activeTab === 'settings' && (
+                  <SettingsView
+                    projects={projects}
+                    onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
+                    reloadProjects={reloadProjects}
+                    prefs={prefs}
+                    onPrefsChange={updatePrefs}
+                    initialSection={settingsSection}
+                  />
+                )}
+              </div>
+            </ErrorBoundary>
+          )}
 
-            {activeTab === 'terminal' && (
-              <TerminalView
-                projects={projects}
-                projectIcons={projectIcons}
-                allServers={allConsoleItems}
-                availableShells={availableShells}
-                openLogIds={openLogIds}
-                activeLogId={activeLogId}
-                logLayout={logLayout}
-                focusedLeafId={focusedLeafId}
-                paneNumbersByServerId={logPaneNumbersByServerId}
-                logDrag={logDrag}
-                onStartLogDrag={startLogDrag}
-                onFocusLeaf={focusLogLeaf}
-                onOpenLogTab={(id, opts) => openLogTab(id, { navigate: false, ...opts })}
-                onOpenWindowsTerminal={openWindowsTerminal}
-                onTerminalStatusChange={updateTerminalSessionStatus}
-                onRestartTerminal={restartWindowsTerminal}
-                onDetachPane={detachLogPane}
-                onUnmergePanes={unmergeLogPanes}
-                onResizeSplit={resizeLogSplit}
-                sidebarCollapsed={prefs.sidebarCollapsed}
-                onSelectTab={setActiveTab}
-              />
-            )}
+          {mountedPersistent.browser && (
+            <div
+              className="page-enter"
+              hidden={activeTab !== 'browser'}
+              style={activeTab !== 'browser' ? { display: 'none' } : undefined}
+            >
+              <ErrorBoundary resetKey="browser:logo" icon="browser">
+                <BrowserView
+                  active={activeTab === 'browser'}
+                  projects={projects}
+                  projectIcons={projectIcons}
+                  favoriteProjectIds={prefs.favoriteProjectIds}
+                  projectOrder={prefs.projectOrder}
+                  servers={previewServers}
+                  openPreviewIds={openPreviewIds}
+                  openPreviewServers={openPreviewServers}
+                  activeServerId={activePreviewId}
+                  browserTarget={browserTarget}
+                  onOpenPreviewTab={(id) => openPreviewTab(id, { navigate: false })}
+                  onTargetConsumed={consumeBrowserTarget}
+                  sidebarCollapsed={prefs.sidebarCollapsed}
+                  onSelectTab={(tab, serverId) => {
+                    if (tab === 'terminal' && serverId) handleOpenTerminal(serverId);
+                    else setActiveTab(tab);
+                  }}
+                />
+              </ErrorBoundary>
+            </div>
+          )}
 
-            {activeTab === 'settings' && (
-              <SettingsView
-                projects={projects}
-                onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
-                reloadProjects={reloadProjects}
-                prefs={prefs}
-                onPrefsChange={updatePrefs}
-                initialSection={settingsSection}
-              />
-            )}
-          </div>
-        )}
-      </ErrorBoundary>
+          {mountedPersistent.terminal && (
+            <div
+              className="page-enter"
+              hidden={activeTab !== 'terminal'}
+              style={activeTab !== 'terminal' ? { display: 'none' } : undefined}
+            >
+              <ErrorBoundary resetKey="terminal:logo" icon="terminal">
+                <TerminalView
+                  projects={projects}
+                  projectIcons={projectIcons}
+                  favoriteProjectIds={prefs.favoriteProjectIds}
+                  projectOrder={prefs.projectOrder}
+                  allServers={allConsoleItems}
+                  availableShells={availableShells}
+                  openLogIds={openLogIds}
+                  activeLogId={activeLogId}
+                  logLayout={logLayout}
+                  focusedLeafId={focusedLeafId}
+                  paneNumbersByServerId={logPaneNumbersByServerId}
+                  logDrag={logDrag}
+                  onStartLogDrag={startLogDrag}
+                  onFocusLeaf={focusLogLeaf}
+                  onOpenLogTab={(id, opts) => openLogTab(id, { navigate: false, ...opts })}
+                  onOpenWindowsTerminal={openWindowsTerminal}
+                  onTerminalStatusChange={updateTerminalSessionStatus}
+                  onRestartTerminal={restartWindowsTerminal}
+                  onDetachPane={detachLogPane}
+                  onUnmergePanes={unmergeLogPanes}
+                  onResizeSplit={resizeLogSplit}
+                  sidebarCollapsed={prefs.sidebarCollapsed}
+                  onSelectTab={setActiveTab}
+                />
+              </ErrorBoundary>
+            </div>
+          )}
+        </>
+      )}
     </main>
   );
 }

@@ -1,5 +1,5 @@
 import { readStoredSetting } from '../../lib/settingsStorage';
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Square, Minus, Sun, X, createLucideIcon } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { triggerToast } from '../../lib/toastBus';
@@ -12,6 +12,19 @@ const NivraMoon = createLucideIcon('Moon', [
 
 export default function TitleBar({ runningCount = 0, dark = true, onToggleTheme }) {
   const maximizePending = useRef(false);
+  const [minimizeToTray, setMinimizeToTray] = useState(
+    () => readStoredSetting('minimize_to_tray') !== 'false',
+  );
+
+  useEffect(() => {
+    const sync = () => setMinimizeToTray(readStoredSetting('minimize_to_tray') !== 'false');
+    window.addEventListener('sprint-settings-changed', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('sprint-settings-changed', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
   const getWin = async () => {
     try {
       if (typeof window !== 'undefined' && (window.__TAURI_INTERNALS__ || window.__TAURI__)) {
@@ -75,10 +88,9 @@ export default function TitleBar({ runningCount = 0, dark = true, onToggleTheme 
     }
   };
 
-  const closeTitle =
-    readStoredSetting('minimize_to_tray') !== 'false'
-      ? 'Réduire dans la barre des tâches'
-      : 'Quitter Sprint complètement';
+  const closeTitle = minimizeToTray
+    ? 'Réduire dans la barre des tâches'
+    : 'Quitter Sprint complètement';
 
   const ctl =
     'window-control';

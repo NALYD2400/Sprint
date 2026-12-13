@@ -2,11 +2,147 @@
 //! notifications et démarrage automatique.
 
 use crate::config_store;
-use crate::CREATE_NO_WINDOW;
+use crate::pty_manager;
+use crate::tunnel;
+use crate::{AppState, CREATE_NO_WINDOW};
+use std::io::Write;
 use std::os::windows::process::CommandExt;
-use tauri::AppHandle;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
+
+const MAX_CRASH_LOG_BYTES: usize = 64 * 1024;
+
+fn append_crash_entry(path: &Path, entry: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() as usize > MAX_CRASH_LOG_BYTES {
+            if let Ok(existing) = std::fs::read_to_string(path) {
+                let keep_from = existing.len().saturating_sub(MAX_CRASH_LOG_BYTES / 2);
+                let boundary = existing.ceil_char_boundary(keep_from);
+                let _ = std::fs::write(path, &existing[boundary..]);
+            }
+        }
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{entry}");
+    }
+}
+
+/// Enregistre toute panique Rust dans `%APPDATA%\sprint\crash.log` sans bloquer la sortie.
+pub fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let location = info
+            .location()
+            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
+            .unwrap_or_else(|| "unknown".into());
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("panic");
+        let entry = format!(
+            "[ts={secs}] [v{}] panic at {location}: {payload}",
+            env!("CARGO_PKG_VERSION")
+        );
+        append_crash_entry(&config_store::get_crash_log_file(), &entry);
+        previous(info);
+    }));
+}
+
+fn format_diagnostic_report(
+    projects_count: usize,
+    servers_count: usize,
+    running_servers: usize,
+    tunnels_count: usize,
+    shells: &[String],
+    crash_tail: Option<&str>,
+) -> String {
+    let shells_label = if shells.is_empty() {
+        "aucun".to_string()
+    } else {
+        shells.join(", ")
+    };
+    let mut lines = vec![
+        format!("Sprint v{}", env!("CARGO_PKG_VERSION")),
+        format!(
+            "Plateforme : {} ({})",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ),
+        format!(
+            "Catalogue : {projects_count} projet(s), {servers_count} serveur(s) configuré(s), {running_servers} actif(s)"
+        ),
+        format!("Tunnels actifs : {tunnels_count}"),
+        format!("Shells détectés : {shells_label}"),
+    ];
+    match crash_tail.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(tail) => {
+            lines.push(String::new());
+            lines.push("Derniers incidents (crash.log) :".to_string());
+            lines.push(tail.to_string());
+        }
+        None => {
+            lines.push("Incidents récents : aucun".to_string());
+        }
+    }
+    lines.join("\n")
+}
+
+#[tauri::command]
+pub async fn get_diagnostic_report_cmd(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let projects = config_store::load_projects();
+        let projects_count = projects.len();
+        let servers_count: usize = projects.iter().map(|p| p.servers.len()).sum();
+        let running_servers = app
+            .try_state::<AppState>()
+            .map(|state| state.process_manager.get_active_pids().len())
+            .unwrap_or(0);
+        let tunnels_count = tunnel::list_tunnels_cmd().len();
+        let shells: Vec<String> = pty_manager::list_available_shells()
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        let crash_tail = std::fs::read_to_string(config_store::get_crash_log_file())
+            .ok()
+            .map(|content| {
+                let tail: Vec<&str> = content
+                    .lines()
+                    .rev()
+                    .take(20)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                tail.join("\n")
+            });
+        Ok(format_diagnostic_report(
+            projects_count,
+            servers_count,
+            running_servers,
+            tunnels_count,
+            &shells,
+            crash_tail.as_deref(),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
 /// Le chemin est transmis à `cmd /C` : on refuse les dossiers inexistants et les caractères
 /// que cmd interprète, pour qu'aucune commande ne puisse être injectée dans l'argument.
@@ -44,6 +180,9 @@ pub async fn open_vscode(path: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_explorer(path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).is_dir() {
+        return Err("Dossier introuvable.".into());
+    }
     std::process::Command::new("explorer")
         .arg(&path)
         .creation_flags(CREATE_NO_WINDOW)
@@ -106,7 +245,7 @@ pub fn is_autostart_cmd(app: AppHandle) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_safe_cmd_path;
+    use super::{append_crash_entry, format_diagnostic_report, is_safe_cmd_path, MAX_CRASH_LOG_BYTES};
 
     #[test]
     fn cmd_paths_must_be_existing_directories_without_shell_metacharacters() {
@@ -116,5 +255,25 @@ mod tests {
         assert!(!is_safe_cmd_path(&format!("{}\\x&calc", dir.display())));
         assert!(!is_safe_cmd_path("\"C:\\a\" & calc"));
         assert!(!is_safe_cmd_path(""));
+    }
+
+    #[test]
+    fn crash_log_truncates_when_exceeding_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("crash.log");
+        std::fs::write(&log, "x".repeat(MAX_CRASH_LOG_BYTES + 1024)).unwrap();
+        append_crash_entry(&log, "latest-panic");
+        let content = std::fs::read_to_string(&log).unwrap();
+        assert!(content.len() < MAX_CRASH_LOG_BYTES);
+        assert!(content.contains("latest-panic"));
+    }
+
+    #[test]
+    fn diagnostic_report_includes_version_and_counts() {
+        let report = format_diagnostic_report(2, 4, 1, 0, &["pwsh".into(), "cmd".into()], None);
+        assert!(report.contains(env!("CARGO_PKG_VERSION")));
+        assert!(report.contains("2 projet(s), 4 serveur(s) configuré(s), 1 actif(s)"));
+        assert!(report.contains("pwsh, cmd"));
+        assert!(report.contains("aucun"));
     }
 }

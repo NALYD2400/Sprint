@@ -212,7 +212,7 @@ export default function ServerFormModal({
             type="button"
             onClick={() => setShowAdvanced((v) => !v)}
             aria-expanded={showAdvanced}
-            className="flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
+            className="flex items-center gap-1 text-xs text-[var(--text-mid)] hover:text-[var(--text-hi)] transition-colors cursor-pointer"
           >
             <ChevronRight className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? 'rotate-90' : ''}`} />
             Options avancées
@@ -229,7 +229,7 @@ export default function ServerFormModal({
                 placeholder="500"
                 className={`${field} font-mono`}
               />
-              <p className="text-[12px] text-zinc-500 mt-1.5 leading-relaxed">
+              <p className="text-[12px] text-[var(--text-mid)] mt-1.5 leading-relaxed">
                 Si le serveur dépasse cette limite, Sprint le relance automatiquement. Laissez vide pour désactiver.
               </p>
             </div>

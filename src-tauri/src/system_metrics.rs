@@ -113,10 +113,10 @@ pub fn start_metrics_poller(app: AppHandle) {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
 
-            let Some(state) = app.try_state::<Mutex<AppState>>() else {
+            let Some(state) = app.try_state::<AppState>() else {
                 continue;
             };
-            let active_pids = state.lock().process_manager.get_active_pids();
+            let active_pids = state.process_manager.get_active_pids();
 
             let mut to_restart: Vec<GuardRestart> = Vec::new();
 
@@ -164,6 +164,7 @@ pub fn start_metrics_poller(app: AppHandle) {
                 }
             }
 
+            *state.latest_metrics.lock() = Some(metrics.clone());
             let _ = app.emit("system-metrics", metrics);
 
             for restart in to_restart {
@@ -179,33 +180,38 @@ pub fn start_metrics_poller(app: AppHandle) {
 }
 
 async fn restart_server(app: &AppHandle, server_id: &str) {
-    let projects = load_projects();
-    let found = projects.iter().find_map(|prj| {
-        prj.servers
-            .iter()
-            .find(|srv| srv.id == server_id)
-            .map(|srv| (prj.root.clone(), srv.clone()))
-    });
-
-    let Some((root, srv)) = found else { return };
-
-    {
-        let state = app.state::<Mutex<AppState>>();
+    let app_handle = app.clone();
+    let target_id = server_id.to_string();
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        let projects = load_projects();
+        let target = projects.iter().find_map(|prj| {
+            prj.servers
+                .iter()
+                .find(|srv| srv.id == target_id)
+                .map(|srv| (prj.root.clone(), srv.clone()))
+        });
+        let (root, srv) = target?;
+        let state = app_handle.state::<AppState>();
         if state
-            .lock()
             .process_manager
-            .stop_server(app, server_id)
+            .stop_server(&app_handle, &target_id)
             .is_err()
         {
-            return;
+            return None;
         }
-    }
+        Some((root, srv))
+    })
+    .await
+    .ok()
+    .flatten();
+
+    let Some((root, srv)) = found else { return };
 
     // Laisse le taskkill /T se propager avant de relancer
     tokio::time::sleep(Duration::from_millis(1200)).await;
 
-    let state = app.state::<Mutex<AppState>>();
-    let result = state.lock().process_manager.start_server(
+    let state = app.state::<AppState>();
+    let result = state.process_manager.start_server(
         app.clone(),
         server_id.to_string(),
         root,

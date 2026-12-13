@@ -1,13 +1,12 @@
-import HelpContent from '../../components/modals/HelpContent';
 import AboutSettings from './AboutSettings';
-import StorageSettings from './StorageSettings';
+import IntegrationsSettings from './IntegrationsSettings';
 import SystemSettings from './SystemSettings';
 import SupervisionSettings from './SupervisionSettings';
 import DashboardSettings from './DashboardSettings';
 import AppearanceSettings from './AppearanceSettings';
 import React, { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { RotateCcw, Palette, Activity, SlidersHorizontal, Monitor, Archive, Info, Keyboard } from 'lucide-react';
+import { Palette, Monitor, Plug, Info } from 'lucide-react';
 import PageHeader from '../../components/ui/PageHeader';
 import SprintNavIcon from '../../components/layout/SprintNavIcon';
 import { DEFAULT_PREFS } from '../../lib/prefs';
@@ -15,7 +14,24 @@ import { DEFAULT_DASHBOARD, dashboardPrefs } from '../../lib/dashboardPrefs';
 import { triggerToast } from '../../lib/toastBus';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import { applyAccent } from '../../lib/accent';
-import { DEFAULT_SETTINGS, syncStoredSettings, loadStoredSettings, writeStoredSetting } from '../../lib/settingsStorage';
+import {
+  DEFAULT_SETTINGS,
+  syncStoredSettings,
+  loadStoredSettings,
+  writeStoredSetting,
+} from '../../lib/settingsStorage';
+
+const SECTION_MAP = {
+  appearance: 'interface',
+  dashboard: 'interface',
+  interface: 'interface',
+  supervision: 'system',
+  system: 'system',
+  storage: 'integrations',
+  integrations: 'integrations',
+  about: 'about',
+  help: 'about',
+};
 
 export default function SettingsView({
   projects = [],
@@ -23,13 +39,16 @@ export default function SettingsView({
   reloadProjects,
   prefs,
   onPrefsChange,
-  initialSection = 'appearance',
+  initialSection = 'interface',
 }) {
-  const [activeTab, setActiveTab] = useState(initialSection);
+  const [activeTab, setActiveTab] = useState(() => SECTION_MAP[initialSection] || 'interface');
   const contentRef = useRef(null);
 
-  const [settings, setSettings] = useState(loadStoredSettings);
+  useEffect(() => {
+    setActiveTab(SECTION_MAP[initialSection] || 'interface');
+  }, [initialSection]);
 
+  const [settings, setSettings] = useState(loadStoredSettings);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [configDirPath, setConfigDirPath] = useState('%APPDATA%/sprint');
   const [confirmReset, setConfirmReset] = useState(false);
@@ -37,10 +56,8 @@ export default function SettingsView({
   const [saveState, setSaveState] = useState('');
   const saveQueue = useRef(Promise.resolve());
   const saveSequence = useRef(0);
-
   const savedTimerRef = useRef(null);
 
-  // Load unified settings from Rust backend at launch
   useEffect(() => {
     let disposed = false;
     invoke('get_settings_cmd')
@@ -58,7 +75,9 @@ export default function SettingsView({
         if (!disposed) setSettings((prev) => ({ ...prev, autostart: !!enabled }));
       })
       .catch(() => {});
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+    };
   }, []);
 
   useEffect(
@@ -78,8 +97,9 @@ export default function SettingsView({
     const sequence = ++saveSequence.current;
     setSettings(newSettings);
     setSaveState('saving');
-    // Sync backend Rust
-    saveQueue.current = saveQueue.current.catch(() => {}).then(() => invoke('save_settings_cmd', { settings: newSettings }))
+    saveQueue.current = saveQueue.current
+      .catch(() => {})
+      .then(() => invoke('save_settings_cmd', { settings: newSettings }))
       .then(() => {
         syncStoredSettings(newSettings);
         if (sequence === saveSequence.current) {
@@ -198,8 +218,18 @@ export default function SettingsView({
           });
           return;
         }
-        if (importedData.some(project => !project || typeof project.id !== 'string' || typeof project.name !== 'string'
-          || typeof project.root !== 'string' || !Array.isArray(project.servers))) throw new Error('Configuration invalide');
+        if (
+          importedData.some(
+            (project) =>
+              !project ||
+              typeof project.id !== 'string' ||
+              typeof project.name !== 'string' ||
+              typeof project.root !== 'string' ||
+              !Array.isArray(project.servers),
+          )
+        ) {
+          throw new Error('Configuration invalide');
+        }
         setPendingImport({ projects: importedData, name: file.name });
       } catch {
         triggerToast({
@@ -218,7 +248,11 @@ export default function SettingsView({
       await invoke('save_projects_cmd', { projects: pendingImport.projects });
       await reloadProjects?.();
       setPendingImport(null);
-      triggerToast({ title: 'Projets restaurés', message: 'La sauvegarde a été importée.', type: 'success' });
+      triggerToast({
+        title: 'Projets restaurés',
+        message: 'La sauvegarde a été importée.',
+        type: 'success',
+      });
     } catch (reason) {
       triggerToast({ title: 'Restauration impossible', message: String(reason), type: 'error' });
     }
@@ -261,27 +295,19 @@ export default function SettingsView({
   const toggleSetting = (key, value) => {
     saveUpdatedSettings({ ...settings, [key]: value });
   };
+
   const categories = [
-    ['appearance', 'Apparence', 'Thème, taille du texte et animations.', Palette],
-    ['dashboard', 'Tableau de bord', 'Mesures et blocs affichés.', Activity],
-    ['supervision', 'Serveurs & logs', 'Relance, journal et serveurs arrêtés.', SlidersHorizontal],
-    ['system', 'Système', 'Raccourci, démarrage et notifications.', Monitor],
-    ['storage', 'Sauvegardes', 'Exportez ou restaurez vos projets.', Archive],
-    ['about', 'À propos', 'Version et mises à jour.', Info],
-    ['help', 'Aide et raccourcis', 'Raccourcis clavier et termes utilisés dans Sprint.', Keyboard],
+    ['interface', 'Interface & accueil', 'Thème, taille du texte, animations et tableau de bord.', Palette],
+    ['system', 'Serveurs & système', 'Relance automatique, logs, raccourci, Windows et notifications.', Monitor],
+    ['integrations', 'Intégrations & données', 'Serveur MCP (IA), sauvegardes, diagnostic et maintenance.', Plug],
+    ['about', 'À propos & aide', 'Version, mises à jour, raccourcis clavier et glossaire.', Info],
   ];
+
+  const showStatus = activeTab !== 'about' && Boolean(saveState || savedSuccess);
 
   return (
     <div className="page workspace-page settings-page">
-      <PageHeader
-        title="Paramètres" icon={<SprintNavIcon name="settings" active />}
-        actions={
-          <button className="quiet-button" onClick={() => setConfirmReset(true)}>
-            <RotateCcw size={14} />
-            Réinitialiser
-          </button>
-        }
-      />
+      <PageHeader title="Paramètres" icon={<SprintNavIcon name="settings" active />} />
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Sections des paramètres">
           {categories.map(([id, label, , Icon]) => (
@@ -304,29 +330,94 @@ export default function SettingsView({
         <div className="settings-content" ref={contentRef}>
           <div key={activeTab} className="settings-section-enter">
             <div className="settings-section-top">
-            <div className="settings-section-heading">
-              <h2>{categories.find(([id]) => id === activeTab)?.[1]}</h2>
-              <p>{categories.find(([id]) => id === activeTab)?.[2]}</p>
+              <div className="settings-section-heading">
+                <h2>{categories.find(([id]) => id === activeTab)?.[1]}</h2>
+                <p>{categories.find(([id]) => id === activeTab)?.[2]}</p>
+              </div>
+              {showStatus && (
+                <div className="settings-save-status" role="status">
+                  {saveState === 'saving'
+                    ? 'Enregistrement…'
+                    : saveState === 'error'
+                      ? 'Modifications non enregistrées'
+                      : 'Enregistré'}
+                  {saveState === 'error' && (
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      onClick={() => saveUpdatedSettings(settings)}
+                    >
+                      Réessayer
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-            {(saveState || !['storage', 'about', 'help'].includes(activeTab)) && <div className="settings-save-status" role="status">
-              {saveState === 'saving' ? 'Enregistrement…' : saveState === 'error' ? 'Modifications non enregistrées' : savedSuccess ? 'Enregistré' : 'Enregistrement automatique'}
-              {saveState === 'error' && <button className="quiet-button" onClick={() => saveUpdatedSettings(settings)}>Réessayer</button>}
-            </div>}
-            </div>
-            {activeTab === 'appearance' && <AppearanceSettings prefs={prefs} onPrefsChange={onPrefsChange} showAutoSaved={showAutoSaved} />}
-            {activeTab === 'dashboard' && <DashboardSettings config={config} changeDashboard={changeDashboard} />}
-            {activeTab === 'supervision' && <SupervisionSettings settings={settings} toggleSetting={toggleSetting} />}
-            {activeTab === 'system' && <SystemSettings settings={settings} handleUpdateShortcut={handleUpdateShortcut} toggleAutoStart={toggleAutoStart} toggleSetting={toggleSetting} />}
-            {activeTab === 'storage' && <StorageSettings projects={projects} configDirPath={configDirPath} handleOpenConfigDir={handleOpenConfigDir} handleExportConfig={handleExportConfig} handleImportConfig={handleImportConfig} />}
-            {activeTab === 'about' && <AboutSettings onOpenUpdateModal={onOpenUpdateModal} />}
-            {activeTab === 'help' && <HelpContent />}
+
+            {activeTab === 'interface' && (
+              <>
+                <AppearanceSettings
+                  prefs={prefs}
+                  onPrefsChange={onPrefsChange}
+                  showAutoSaved={showAutoSaved}
+                />
+                <section className="settings-group">
+                  <h3>Tableau de bord</h3>
+                  <p className="settings-help">Mesures, période et blocs affichés sur l’accueil.</p>
+                  <DashboardSettings config={config} changeDashboard={changeDashboard} />
+                </section>
+              </>
+            )}
+
+            {activeTab === 'system' && (
+              <>
+                <section className="settings-group first-group">
+                  <h3>Supervision & logs</h3>
+                  <SupervisionSettings settings={settings} toggleSetting={toggleSetting} />
+                </section>
+                <section className="settings-group">
+                  <h3>Windows & notifications</h3>
+                  <SystemSettings
+                    settings={settings}
+                    handleUpdateShortcut={handleUpdateShortcut}
+                    toggleAutoStart={toggleAutoStart}
+                    toggleSetting={toggleSetting}
+                  />
+                </section>
+              </>
+            )}
+
+            {activeTab === 'integrations' && (
+              <IntegrationsSettings
+                projects={projects}
+                settings={settings}
+                toggleSetting={toggleSetting}
+                configDirPath={configDirPath}
+                handleOpenConfigDir={handleOpenConfigDir}
+                handleExportConfig={handleExportConfig}
+                handleImportConfig={handleImportConfig}
+                onRequestReset={() => setConfirmReset(true)}
+              />
+            )}
+
+            {activeTab === 'about' && (
+              <AboutSettings
+                onOpenUpdateModal={onOpenUpdateModal}
+                globalShortcut={settings.global_shortcut}
+              />
+            )}
           </div>
         </div>
       </div>
+
       <ConfirmDialog
         open={!!pendingImport}
         title="Restaurer cette sauvegarde ?"
-        message={pendingImport ? `${pendingImport.name} contient ${pendingImport.projects.length} projet(s). Cette liste remplacera vos ${projects.length} projet(s) actuels. Les fichiers et les serveurs en marche sont conservés.` : ''}
+        message={
+          pendingImport
+            ? `${pendingImport.name} contient ${pendingImport.projects.length} projet(s). Cette liste remplacera vos ${projects.length} projet(s) actuels. Les fichiers et les serveurs en marche sont conservés.`
+            : ''
+        }
         confirmLabel="Restaurer les projets"
         onConfirm={restoreImport}
         onCancel={() => setPendingImport(null)}

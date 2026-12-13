@@ -17,13 +17,17 @@ async function verifyMcpConnect(page, check) {
   const nav = page.getByRole('navigation', { name: 'Sections des paramètres' });
   await page.getByRole('button', { name: 'Paramètres', exact: true }).click();
   await page.getByRole('heading', { name: 'Paramètres', exact: true }).waitFor();
-  check(await nav.getByRole('button').count() === 7, 'mcp connect does not add a settings section');
-  await nav.getByRole('button', { name: 'À propos', exact: true }).click();
+  check((await nav.getByRole('button').count()) === 4, 'settings are consolidated into 4 sections');
+  await nav.getByRole('button', { name: 'Intégrations & données', exact: true }).click();
   const mcpButton = page.getByRole('button', { name: 'MCP', exact: true });
   await mcpButton.waitFor();
   check(
-    await page.getByText('Connecter une IA', { exact: true }).isVisible(),
-    'mcp connect sits in the about section',
+    await page.getByRole('heading', { name: 'Connecter une IA (MCP)', exact: true }).isVisible(),
+    'mcp connect sits in the integrations section',
+  );
+  check(
+    await page.locator('.mcp-status-pill.is-live').isVisible(),
+    'mcp live bridge status indicator is visible',
   );
   const mark = mcpButton.locator('img');
   check(
@@ -41,6 +45,9 @@ async function verifyMcpConnect(page, check) {
     (await page.evaluate(() => window.__clipboard)) === EXPECTED_UNIVERSAL,
     'mcp button copies the universal mcpServers JSON config',
   );
+  await page.getByRole('button', { name: 'Tester', exact: true }).click();
+  await page.waitForFunction(() => window.__toasts.some((t) => t.title === 'Serveur MCP opérationnel'));
+  await nav.getByRole('button', { name: 'À propos & aide', exact: true }).click();
   check(await page.getByRole('button', { name: 'Mises à jour', exact: true }).isVisible(), 'about actions stay available');
 }
 

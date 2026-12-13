@@ -1,5 +1,5 @@
 import { readStoredSetting } from '../../lib/settingsStorage';
-import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import { useServerLogs } from '../../hooks/useServerLogs';
 import {
   Trash2,
@@ -7,8 +7,8 @@ import {
   Check,
   Download,
   Search,
-  ArrowDown,
-  GripVertical,
+  AlertCircle,
+  ArrowDownToLine,
   Play,
   Plus,
   ArrowRight,
@@ -27,17 +27,18 @@ import SprintNavIcon, { PageLogo } from '../../components/layout/SprintNavIcon';
 import EmptyState from '../../components/ui/EmptyState';
 import SprintLoader from '../../components/ui/SprintLoader';
 import FloatingMenu from '../../components/ui/FloatingMenu';
-import WindowsTerminalPane from '../../components/terminal/WindowsTerminalPane';
+const WindowsTerminalPane = lazy(() => import('../../components/terminal/WindowsTerminalPane'));
 import { isTauriEnv } from '../../lib/tauri';
 import useServerOperations from '../../hooks/useServerOperations';
 import { performServerAction } from '../../lib/serverActions';
 import { triggerToast } from '../../lib/toastBus';
-import LogContent from '../../components/ui/LogContent';
 import ProjectAvatar from '../../components/ui/ProjectAvatar';
 import ServerPickerMenu from '../../components/ui/ServerPickerMenu';
+import WorkspaceServerLauncher from '../../components/ui/WorkspaceServerLauncher';
+import LogLine from './LogLine';
+import SplitPanelHeader from './SplitPanelHeader';
 import {
   isServerLive,
-  prioritizeQuickPickServers,
   serverStatusLabel,
   serverStatusTone,
 } from '../../lib/logTabs';
@@ -45,156 +46,6 @@ import { collectLeaves, describeDropTarget } from '../../lib/logLayout';
 
 // Nombre max de lignes rendues dans le DOM (fenêtre glissante)
 const MAX_RENDERED_LINES = 500;
-
-const LogLine = React.memo(function LogLine({ entry, lineNumber, showRaw, active }) {
-  const { isError, isSuccess, isInfo } = entry;
-  return (
-    <div
-      data-log-id={entry.id}
-      className={`log-line ${active ? 'log-line-selected' : ''} flex items-start px-2 py-0.5 rounded leading-relaxed ${
-        isError
-          ? 'is-error bg-red-500/10 text-red-300'
-          : isSuccess
-            ? 'is-success bg-emerald-500/10 text-emerald-300'
-            : isInfo
-              ? 'is-info theme-accent-text'
-              : 'text-zinc-300 hover:bg-white/[0.02]'
-      }`}
-    >
-      <span className="text-zinc-500 select-none mr-2.5 text-[12px] min-w-[2.2rem] text-right tabular-nums">
-        {lineNumber}
-      </span>
-      <span className={`log-line-level${isError || isSuccess || isInfo ? ' has-badge' : ''}`}>
-        {isError ? 'Erreur' : isSuccess ? 'Succès' : isInfo ? 'Info' : ''}
-      </span>
-      <span className="flex-1">
-        <LogContent text={entry.raw} interpretAnsi={!showRaw} />
-      </span>
-    </div>
-  );
-});
-
-function SplitPanelHeader({
-  leafId,
-  paneNumber,
-  server,
-  onStart,
-  onStop,
-  onRestartTerminal,
-  onDetach,
-  onStartDrag,
-  pending,
-  showTools,
-  onToggleTools,
-  pickerOpen = false,
-  onOpenPicker,
-}) {
-  const switcherRef = useRef(null);
-  const isPty = server?.kind === 'pty';
-  const live = isServerLive(server);
-  const tone = serverStatusTone(server);
-
-  return (
-    <div
-      className="terminal-panel-head"
-      onPointerDown={(event) => onStartDrag?.({ kind: 'pane', leafId, server }, event)}
-      title="Glisser cette barre pour déplacer la console"
-    >
-      <div className="terminal-pane-drag-zone">
-        <GripVertical size={13} className="terminal-pane-grip" aria-hidden="true" />
-        <span className="terminal-pane-badge" aria-hidden="true">
-          {paneNumber}
-        </span>
-        <span className="terminal-pane-title">
-          {server ? (
-            <>
-              <span className="terminal-pane-project">{server.projectName}</span>
-              <span className="terminal-pane-sep" aria-hidden="true">/</span>
-              <strong>{server.name}</strong>
-              {server.port > 0 && <span className="terminal-pane-port">:{server.port}</span>}
-            </>
-          ) : (
-            <span>Choisir un serveur</span>
-          )}
-        </span>
-        {server && (
-          <span className="terminal-pane-status" title={serverStatusLabel(server, pending)}>
-            <span className={`server-dot is-${tone}${tone === 'running' ? ' running' : ''}`} />
-          </span>
-        )}
-      </div>
-      <button
-        ref={switcherRef}
-        id={`console-server-${paneNumber}`}
-        type="button"
-        className="terminal-pane-switcher"
-        aria-label={`Console ${paneNumber}`}
-        aria-haspopup="menu"
-        aria-expanded={pickerOpen}
-        title="Changer de serveur dans ce panneau"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          onOpenPicker?.(leafId, paneNumber, server?.id || null, switcherRef.current);
-        }}
-      >
-        <ChevronDown size={13} aria-hidden="true" />
-      </button>
-      {server && !isPty && (
-        <button
-          type="button"
-          className={`quiet-button terminal-pane-action ${live ? 'is-stop' : 'is-start'}`}
-          disabled={pending}
-          onClick={() => (live ? onStop(server) : onStart(server))}
-          aria-label={`${live ? 'Arrêter' : 'Lancer'} ${server.name} · Console ${paneNumber}`}
-          title={live ? 'Arrêter le serveur' : 'Lancer le serveur'}
-        >
-          {pending ? (
-            <Loader2 size={13} className="animate-spin" />
-          ) : live ? (
-            <Square size={12} />
-          ) : (
-            <Play size={12} />
-          )}
-          <span>{pending ? '…' : live ? 'Arrêter' : 'Lancer'}</span>
-        </button>
-      )}
-      {isPty && (
-        <button
-          type="button"
-          className="quiet-button terminal-pane-action"
-          onClick={() => onRestartTerminal?.(server.id)}
-          aria-label={`Relancer ${server.name} · Console ${paneNumber}`}
-          title="Relancer ce terminal"
-        >
-          <RotateCw size={12} />
-          <span>Relancer</span>
-        </button>
-      )}
-      <button
-        type="button"
-        className="icon-button terminal-pane-controls-toggle"
-        aria-expanded={showTools}
-        aria-controls={`terminal-controls-${paneNumber}`}
-        aria-label={`${showTools ? 'Replier' : 'Afficher'} les commandes · Console ${paneNumber}`}
-        title={showTools ? 'Replier les commandes' : 'Afficher les commandes'}
-        onClick={onToggleTools}
-      >
-        <SprintNavIcon name="previewControls" active />
-        {showTools ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-      </button>
-      <button
-        type="button"
-        className="icon-button terminal-pane-close"
-        onClick={() => onDetach?.(leafId)}
-        aria-label={`Fermer la console ${paneNumber}`}
-        title="Défusionner cette console"
-      >
-        <X size={13} />
-      </button>
-    </div>
-  );
-}
 
 // Single Terminal Panel Component
 function TerminalPanel({
@@ -401,13 +252,21 @@ function TerminalPanel({
       )}
 
       {isPty ? (
-        <WindowsTerminalPane
-          session={server}
-          isFocused={isFocused}
-          showTools={effectiveShowTools}
-          onStatusChange={onTerminalStatusChange}
-          onRestart={onRestartTerminal}
-        />
+        <Suspense
+          fallback={
+            <div className="win-terminal-pane flex items-center justify-center">
+              <SprintLoader label="Terminal Windows" detail="Initialisation de la console…" />
+            </div>
+          }
+        >
+          <WindowsTerminalPane
+            session={server}
+            isFocused={isFocused}
+            showTools={effectiveShowTools}
+            onStatusChange={onTerminalStatusChange}
+            onRestart={onRestartTerminal}
+          />
+        </Suspense>
       ) : (
         <>
           <div
@@ -460,7 +319,7 @@ function TerminalPanel({
                     </button>
                   )}
                 </div>
-                {(filter || level !== 'all') && (
+                {level !== 'all' && (
                   <button
                     type="button"
                     className="icon-button"
@@ -484,7 +343,7 @@ function TerminalPanel({
                   title="Aller à l’erreur suivante dans les résultats"
                   aria-label={`Erreur suivante · ${titlePrefix}`}
                 >
-                  <ArrowDown size={13} />
+                  <AlertCircle size={13} />
                   <span>Erreur suivante</span>
                   {errorLogs.length > 0 && (
                     <span className="log-error-count">{errorLogs.length}</span>
@@ -501,7 +360,7 @@ function TerminalPanel({
                   title={autoScroll ? 'Mettre le défilement en pause pour lire' : 'Revenir aux dernières lignes'}
                   aria-label="Défilement automatique"
                 >
-                  <ArrowDown className="w-3.5 h-3.5" />
+                  <ArrowDownToLine className="w-3.5 h-3.5" />
                 </button>
 
                 <button
@@ -579,10 +438,16 @@ function TerminalPanel({
                 Réinitialiser les filtres
               </button>
             </EmptyState>
-          ) : live || pending ? (
+          ) : pending ? (
             <div className="empty-state-panel">
-              <SprintLoader label="Chargement" />
+              <SprintLoader label="Démarrage…" />
             </div>
+          ) : live ? (
+            <EmptyState
+              icon={Terminal}
+              title="En attente de sortie…"
+              description="Le serveur tourne. Ses prochains messages apparaîtront ici en direct."
+            />
           ) : (
             <EmptyState
               mark="terminal"
@@ -659,7 +524,7 @@ function TerminalPanel({
           </span>
         ) : (
           <button type="button" className="log-resume" onClick={resume}>
-            <ArrowDown size={12} />{' '}
+            <ArrowDownToLine size={12} />{' '}
             {server?.state === 'running' ? 'Revenir au direct' : 'Dernières lignes'}
             {newLines > 0
               ? ` · ${newLines} ${newLines === 1 ? 'nouvelle ligne' : 'nouvelles lignes'}`
@@ -939,6 +804,8 @@ function ShellLaunchMenu({
 export default function TerminalView({
   projects = [],
   projectIcons = {},
+  favoriteProjectIds = [],
+  projectOrder = [],
   allServers = [],
   availableShells = [],
   openLogIds = [],
@@ -969,7 +836,6 @@ export default function TerminalView({
   const shellMenuAnchorRef = useRef(null);
   const headerShellRef = useRef(null);
   const headerAddRef = useRef(null);
-  const emptyAddRef = useRef(null);
   const getOperation = useServerOperations();
 
   const openPickerFrom = (ref) => {
@@ -1094,10 +960,6 @@ export default function TerminalView({
   const primaryLive = isServerLive(primaryServer);
   const primaryPending = !!getOperation(primaryServer?.id) || primaryServer?.state === 'starting';
   const primaryTone = serverStatusTone(primaryServer);
-  const quickPickServers = prioritizeQuickPickServers(
-    allServers.filter((item) => item.kind !== 'pty'),
-    4,
-  );
 
   return (
     <div className="page logs-page">
@@ -1238,47 +1100,18 @@ export default function TerminalView({
           }`}
           data-log-empty-drop="true"
         >
-          <EmptyState
-            mark="terminal"
-            title="Aucune console ouverte"
-            description="Glissez une console depuis le menu latéral ou ouvrez un serveur ci-dessous."
-          >
-            <button
-              ref={emptyAddRef}
-              type="button"
-              className="btn"
-              onClick={() => openPickerFrom(emptyAddRef)}
-            >
-              <Plus size={14} /> Ouvrir des logs
-            </button>
-            <div className="logs-quick-picks" aria-label="Accès rapide aux serveurs">
-              {quickPickServers.map((srv) => {
-                const tone = serverStatusTone(srv);
-                return (
-                  <button
-                    key={srv.id}
-                    type="button"
-                    className="logs-quick-pick"
-                    onClick={() => onOpenLogTab?.(srv.id)}
-                  >
-                    <ProjectAvatar
-                      project={srv.project}
-                      image={projectIcons[srv.projectId]}
-                      small
-                    />
-                    <span className="logs-quick-pick-copy">
-                      <strong>{srv.name}</strong>
-                      <small>
-                        {srv.projectName}
-                        {srv.port > 0 ? ` · :${srv.port}` : ''}
-                      </small>
-                    </span>
-                    <span className={`server-dot is-${tone}${tone === 'running' ? ' running' : ''}`} />
-                  </button>
-                );
-              })}
-            </div>
-          </EmptyState>
+          <WorkspaceServerLauncher
+            mode="logs"
+            projects={projects}
+            projectIcons={projectIcons}
+            favoriteProjectIds={favoriteProjectIds}
+            projectOrder={projectOrder}
+            availableShells={availableShells}
+            onSelectServer={(serverId) => onOpenLogTab?.(serverId)}
+            onStartServer={handleStartServer}
+            onOpenWindowsTerminal={onOpenWindowsTerminal}
+            onGoToProjects={() => onSelectTab?.('projects')}
+          />
         </div>
       ) : (
         <div className="terminal-workspace">

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Type, Zap, Sun, Moon } from 'lucide-react';
+import { Type, Zap, Sun, Moon, Monitor } from 'lucide-react';
 import { TEXT_SIZES } from '../../lib/prefs';
 
 function Segmented({ label, value, options, onChange, renderOption }) {
@@ -56,13 +56,15 @@ function Segmented({ label, value, options, onChange, renderOption }) {
 
 /** Réglages d'affichage : thème, taille du texte, animations. Effet immédiat. */
 export default function DisplayPrefs({ prefs, onChange }) {
-  const theme = prefs.theme === 'light' ? 'light' : 'dark';
+  const theme = ['dark', 'light', 'system'].includes(prefs.theme) ? prefs.theme : 'dark';
   return (
     <section className="space-y-6" aria-label="Apparence">
       <div className="space-y-2">
         <div className="text-[13px] font-medium text-[var(--text-hi)] flex items-center gap-2">
           {theme === 'light' ? (
             <Sun className="w-4 h-4 text-[var(--text-mid)]" />
+          ) : theme === 'system' ? (
+            <Monitor className="w-4 h-4 text-[var(--text-mid)]" />
           ) : (
             <Moon className="w-4 h-4 text-[var(--text-mid)]" />
           )}
@@ -72,12 +74,19 @@ export default function DisplayPrefs({ prefs, onChange }) {
           label="Thème"
           value={theme}
           options={[
+            { id: 'system', label: 'Selon Windows' },
             { id: 'dark', label: 'Sombre' },
             { id: 'light', label: 'Clair' },
           ]}
           renderOption={(opt) => (
             <>
-              {opt.id === 'dark' ? <Moon className="w-3.5 h-3.5" aria-hidden="true" /> : <Sun className="w-3.5 h-3.5" aria-hidden="true" />}
+              {opt.id === 'system' ? (
+                <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : opt.id === 'dark' ? (
+                <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
               <span>{opt.label}</span>
             </>
           )}

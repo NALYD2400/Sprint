@@ -10,6 +10,19 @@ export const DEFAULT_WINDOWS_SHELLS = [
 const buffers = new Map();
 const outputListeners = new Map();
 const exitListeners = new Map();
+const spawnedSessions = new Set();
+
+export function isPtySpawned(sessionId) {
+  return Boolean(sessionId && spawnedSessions.has(sessionId));
+}
+
+export function markPtySpawned(sessionId) {
+  if (sessionId) spawnedSessions.add(sessionId);
+}
+
+export function clearPtySpawned(sessionId) {
+  if (sessionId) spawnedSessions.delete(sessionId);
+}
 
 function appendToBuffer(sessionId, data) {
   if (!sessionId || !data) return;
@@ -102,6 +115,7 @@ export async function resizePty(sessionId, cols, rows) {
 
 export async function killPty(sessionId) {
   if (!sessionId) return;
+  clearPtySpawned(sessionId);
   clearPtyBuffer(sessionId);
   if (!isTauriEnv()) return;
   try {
@@ -110,15 +124,6 @@ export async function killPty(sessionId) {
   } catch {
     /* Already exited. */
   }
-}
-
-export function emitMockPtyOutput(sessionId, data) {
-  appendToBuffer(sessionId, data);
-  outputListeners.get(sessionId)?.forEach((fn) => fn(data));
-}
-
-export function emitMockPtyExit(sessionId, exitCode = 0) {
-  exitListeners.get(sessionId)?.forEach((fn) => fn(exitCode));
 }
 
 if (isTauriEnv()) {

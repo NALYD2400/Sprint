@@ -312,8 +312,7 @@ fn refresh(app: &AppHandle) {
     let mut rendered = menu.rendered.lock();
     let projects = load_projects();
     let running = app
-        .state::<Mutex<AppState>>()
-        .lock()
+        .state::<AppState>()
         .process_manager
         .get_active_pids()
         .into_keys()
@@ -384,12 +383,11 @@ fn run_action(app: &AppHandle, activity: u8, server_id: Option<String>) -> Resul
                     if server_id.as_ref().is_some_and(|id| id != &server.id) {
                         continue;
                     }
-                    let state = app.state::<Mutex<AppState>>();
-                    let guard = state.lock();
-                    if guard.process_manager.is_running(&server.id) {
+                    let state = app.state::<AppState>();
+                    if state.process_manager.is_running(&server.id) {
                         continue;
                     }
-                    if let Err(error) = guard.process_manager.start_server(
+                    if let Err(error) = state.process_manager.start_server(
                         app.clone(),
                         server.id,
                         project.root.clone(),
@@ -403,8 +401,7 @@ fn run_action(app: &AppHandle, activity: u8, server_id: Option<String>) -> Resul
         } else {
             // Include managed servers whose project was removed while running.
             let ids: Vec<_> = app
-                .state::<Mutex<AppState>>()
-                .lock()
+                .state::<AppState>()
                 .process_manager
                 .get_active_pids()
                 .into_keys()
@@ -413,8 +410,8 @@ fn run_action(app: &AppHandle, activity: u8, server_id: Option<String>) -> Resul
                 if server_id.as_ref().is_some_and(|target| target != &id) {
                     continue;
                 }
-                let state = app.state::<Mutex<AppState>>();
-                let result = state.lock().process_manager.stop_server(&app, &id);
+                let state = app.state::<AppState>();
+                let result = state.process_manager.stop_server(&app, &id);
                 if let Err(error) = result {
                     errors.push(error);
                 }
@@ -443,8 +440,7 @@ pub struct TraySnapshot {
 pub async fn get_tray_state_cmd(app: AppHandle) -> Result<TraySnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let running = app
-            .state::<Mutex<AppState>>()
-            .lock()
+            .state::<AppState>()
             .process_manager
             .get_active_pids();
         let mut projects = load_projects();
@@ -501,8 +497,7 @@ pub fn tray_action_cmd(
                 return Err("Ce serveur n’existe plus.".to_string());
             }
             let running = app
-                .state::<Mutex<AppState>>()
-                .lock()
+                .state::<AppState>()
                 .process_manager
                 .is_running(&id);
             run_action(&app, if running { STOPPING } else { STARTING }, Some(id))

@@ -1,11 +1,22 @@
 import React, { useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
-import { X, Plus, Sparkles, Server } from 'lucide-react';
+import { X, Plus, Sparkles, Server, Check } from 'lucide-react';
 import Modal from '../../components/ui/Modal';
 import SprintNavIcon from '../../components/layout/SprintNavIcon';
 import { isValidProjectPort } from '../../lib/projectChanges';
 import { isTauriEnv } from '../../lib/tauri';
+
+const COLOR_PRESETS = [
+  '#a855f7',
+  '#3b82f6',
+  '#10b981',
+  '#ec4899',
+  '#f59e0b',
+  '#06b6d4',
+  '#6366f1',
+  '#ef4444',
+];
 
 export default function AddProjectModal({ isOpen, onClose, onAddProject, onAdded }) {
   const [folderPath, setFolderPath] = useState('');
@@ -41,6 +52,9 @@ export default function AddProjectModal({ isOpen, onClose, onAddProject, onAdded
           setStackInfo(detected);
           if (detected.default_dev_cmd) {
             setServerCommand(detected.default_dev_cmd);
+          }
+          if (typeof detected.default_port === 'number' && detected.default_port > 0) {
+            setServerPort(String(detected.default_port));
           }
         } catch (e) {
           setStackInfo(null);
@@ -153,14 +167,27 @@ export default function AddProjectModal({ isOpen, onClose, onAddProject, onAdded
                   />
                 </div>
                 <div>
-                  <label htmlFor="prj-color" className="block font-medium text-[var(--text-mid)] mb-1.5">Couleur d’accent</label>
-                  <input
-                    id="prj-color"
-                    type="color"
-                    value={color}
-                    onChange={(e) => setColor(e.target.value)}
-                    className="w-full h-9 p-1 rounded-lg bg-[var(--surface-2)] border border-[var(--line-strong)] cursor-pointer"
-                  />
+                  <span className="block font-medium text-[var(--text-mid)] mb-1.5">Couleur d’accent</span>
+                  <div className="flex items-center gap-1.5 h-9">
+                    {COLOR_PRESETS.map((hex) => {
+                      const active = color.toLowerCase() === hex.toLowerCase();
+                      return (
+                        <button
+                          key={hex}
+                          type="button"
+                          aria-label={`Couleur ${hex}`}
+                          aria-pressed={active}
+                          onClick={() => setColor(hex)}
+                          className={`w-6 h-6 rounded-md flex items-center justify-center cursor-pointer transition-transform ${
+                            active ? 'ring-2 ring-[var(--text-hi)] ring-offset-1 ring-offset-[var(--bg-elevated)] scale-105' : 'opacity-80 hover:opacity-100'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        >
+                          {active && <Check className="w-3.5 h-3.5 text-[#fff]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

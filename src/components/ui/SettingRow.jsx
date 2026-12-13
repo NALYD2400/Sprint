@@ -6,10 +6,12 @@ export default function SettingRow({ title, description, checked, onToggle, chil
   return (
     <div className="setting-row">
       <div className="min-w-0">
-        <div id={id} className="text-[13px] font-medium text-zinc-100">
+        <div id={id} className="text-[13px] font-medium text-[var(--text-hi)]">
           {title}
         </div>
-        {description && <p className="text-xs text-zinc-400 mt-1 leading-relaxed">{description}</p>}
+        {description && (
+          <p className="text-xs text-[var(--text-mid)] mt-1 leading-relaxed">{description}</p>
+        )}
       </div>
       <div className="setting-control">
         {children || <ToggleSwitch checked={!!checked} onChange={onToggle} labelledBy={id} />}

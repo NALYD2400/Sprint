@@ -11,12 +11,6 @@ export default function SupervisionSettings({ settings, toggleSetting }) {
         onToggle={(value) => toggleSetting('auto_restart', value)}
       />
       <SettingRow
-        title="Masquer les serveurs arrêtés"
-        description="Le journal s’ouvre sur les serveurs actifs. Les autres restent accessibles."
-        checked={settings.hide_stopped_servers}
-        onToggle={(value) => toggleSetting('hide_stopped_servers', value)}
-      />
-      <SettingRow
         title="Nettoyer les codes ANSI"
         description="Des logs lisibles, avec les erreurs et les succès en couleur."
         checked={settings.clean_ansi_logs}

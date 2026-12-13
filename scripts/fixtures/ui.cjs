@@ -51,12 +51,12 @@ window.__layoutCommands = []; window.__commands = []; window.__emit = emit; wind
 window.__toasts = [];
 window.__projects = ${JSON.stringify(projects)};
 window.__ports = [
-  { port: 135, pid: 900, process_name: 'svchost.exe', protocol: 'TCP', local_address: '[0.0.0.0]:135' },
-  { port: 445, pid: 4, process_name: 'System', protocol: 'TCP', local_address: '[::]:445' },
-  { port: 3000, pid: 1234, process_name: 'node.exe', protocol: 'TCP', local_address: '[127.0.0.1]:3000' },
-  { port: 3001, pid: 1234, process_name: 'node.exe', protocol: 'TCP', local_address: '[0.0.0.0]:3001' },
-  { port: 6463, pid: 2222, process_name: 'Discord', protocol: 'TCP', local_address: '[::1]:6463' },
-  ...Array.from({length: 30}, (_, i) => ({port: 7000 + i, pid: 4000 + i, process_name: 'Application ' + i, protocol: 'TCP', local_address: '[192.168.1.5]:' + (7000 + i)}))
+  { port: 135, pid: 900, process_name: 'svchost.exe', protocol: 'TCP', local_address: '0.0.0.0:135', protected: true },
+  { port: 445, pid: 4, process_name: 'System', protocol: 'TCP', local_address: '[::]:445', protected: true },
+  { port: 3000, pid: 1234, process_name: 'node.exe', protocol: 'TCP', local_address: '127.0.0.1:3000', protected: false },
+  { port: 3001, pid: 1234, process_name: 'node.exe', protocol: 'TCP', local_address: '0.0.0.0:3001', protected: false },
+  { port: 6463, pid: 2222, process_name: 'Discord', protocol: 'TCP', local_address: '[::1]:6463', protected: false },
+  ...Array.from({length: 30}, (_, i) => ({port: 7000 + i, pid: 4000 + i, process_name: 'Application ' + i, protocol: 'TCP', local_address: '192.168.1.5:' + (7000 + i), protected: false}))
 ];
 window.addEventListener('sprint-toast', event => window.__toasts.push(event.detail));
 mockIPC((cmd, args) => {
@@ -79,10 +79,13 @@ mockIPC((cmd, args) => {
 
   if (cmd === 'get_local_ip_cmd') return '192.168.1.5';
   if (cmd === 'mcp_server_path_cmd') return ${JSON.stringify(mcpServerPath)};
+  if (cmd === 'get_mcp_status_cmd') return { bridgeRunning: true, bridgePort: 45454, allowControl: true, serverPath: ${JSON.stringify(mcpServerPath)}, nodeVersion: 'v22.0.0', requestCount: 3, lastRequestAt: Date.now() };
+  if (cmd === 'test_mcp_server_cmd') return { ok: true, toolsCount: 15, mode: 'live', latencyMs: 42, error: null };
+  if (cmd === 'get_diagnostic_report_cmd') return 'Sprint v0.6.0\\nOS: windows\\nProjects: 1';
   if (cmd === 'install_update_and_relaunch_cmd' && window.__failInstall) throw new Error('Installateur refusé');
   if (cmd === 'get_settings_cmd') return null;
   if (cmd === 'plugin:dialog|open') return 'D:/Workspace/Projet';
-  if (cmd === 'detect_stack_cmd') return {framework: 'React', default_dev_cmd: 'npm run dev', package_manager: 'npm'};
+  if (cmd === 'detect_stack_cmd') return {framework: 'React', default_dev_cmd: 'npm run dev', package_manager: 'npm', default_port: 3000};
   if (cmd === 'list_env_files_cmd') return ['.env','.env.local'];
   if (cmd === 'read_env_file') return 'PORT=3000\\nTEST_LAYOUT=fixture';
   if (cmd.includes('zoom')) throw new Error('Exercise CSS zoom fallback');

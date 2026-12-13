@@ -6,16 +6,18 @@ Superviseur de processus de développement local haute performance — moteur na
 
 - **Gestion de projets & serveurs** : démarrez, arrêtez ou redémarrez vos serveurs de dev (`npm run dev`, `cargo run`, `python main.py`...) avec protection contre les doubles clics, détection du stack, branche git et éditeur `.env` intégré. Un arrêt inattendu affiche son code de sortie et donne accès aux logs.
 - **Aperçu web** : barre compacte, formats ordinateur/tablette/mobile et comparaison. Le serveur, l’adresse, le format, les dimensions libres et le zoom sont mémorisés.
-- **Logs temps réel** : choix du serveur par projet pour chaque console, vue divisée, filtrage et historique conservé après l’arrêt. Affichage batché et limité pour les flux volumineux.
+- **Logs temps réel & Terminal Windows intégré** : choix du serveur par projet pour chaque console, vue divisée multi-panneaux, vrai terminal interactif Windows (`ConPTY` + `xterm.js` : PowerShell 7, Windows PowerShell, CMD, Git Bash), filtrage et historique conservé après l’arrêt. Affichage batché et limité pour les flux volumineux.
 - **Télémétrie CPU/RAM** : consommation par serveur (process racine + enfants), rafraîchie toutes les 2 s.
- - **Inspecteur de ports TCP** : scan natif via l'API Windows (`GetExtendedTcpTable`) — indépendant de la langue du système — avec identification des serveurs Sprint.
+- **Inspecteur de ports TCP** : scan natif via l'API Windows (`GetExtendedTcpTable`), vue groupée par priorité (*Conflits détectés* avec bouton « Libérer et lancer », *Mes projets* avec Aperçu/Logs/Relancer/Arrêter en 1 clic, *Applications*, et *Système Windows* protégé et masqué par défaut).
 - **Auto-Restart Anti-Crash** : relance automatique d'un serveur qui plante (max 3 relances / 2 min).
 - **Auto-Guard RAM** : redémarrage automatique d'un serveur qui dépasse sa limite de mémoire configurée (cooldown 30 s).
 - **Tunnels publics** : partage d'un port local via localtunnel en un clic, process tracké et nettoyé à la fermeture.
 - **Palette de commandes** (`Ctrl+K`) : navigation, projets, VS Code, terminaux — entièrement navigable au clavier.
 - **Zone de notification Windows** : panneau d’accès rapide dans le thème de Sprint, liste et état des serveurs, lancement/arrêt individuel ou groupé, accès aux logs et aux paramètres. Un double-clic ouvre la fenêtre principale ; Échap ou un clic ailleurs ferme le panneau.
-- **Paramètres stables** : navigation fixe et contenu défilant indépendamment, enregistrement avec état d’erreur et nouvelle tentative, aperçu avant restauration d’une sauvegarde.
-- **Thème dynamique** : couleur d'accent personnalisable (#HEX), fond continu en clair et sombre, intensité, flou et vitesse réglables. Les animations réduites gardent un fond fixe.
+- **Paramètres rationalisés (4 onglets)** : *Interface & accueil*, *Serveurs & système*, *Intégrations & données* et *À propos & aide*, avec navigation fixe, contenu défilant indépendamment et aperçu avant restauration d’une sauvegarde.
+- **Apparence & lisibilité** : thèmes clair, sombre ou *Selon Windows*, taille de texte réglable, fond ambiant adaptatif et mode mouvement réduit.
+- **Serveur MCP v2 intégré** : pont HTTP local sécurisé (`127.0.0.1` + jeton Bearer par session, sans aucune dépendance externe) exposant **15 outils**, **5 ressources** et **3 prompts** à Claude, Cursor, Antigravity ou VS Code (statut temps réel, logs filtrables, ports, démarrage/arrêt/redémarrage, tunnels et audit de clés `.env` sans jamais exposer de secret), avec repli automatique hors ligne sur `projects.json` et presets 1-clic + bouton *Tester* dans *Paramètres → Intégrations & données*.
+- **Diagnostic & stabilité** : journalisation automatique des paniques Rust (`crash.log`) et copie d’un rapport technique anonymisé depuis *Paramètres → Intégrations & données*.
 - **Auto-update** : téléchargement des releases GitHub vérifié par SHA-256. Sprint contrôle de nouveau l’empreinte et vérifie la signature Windows avant l’exécution. Les installations non signées restent compatibles avec les releases non signées dont l’empreinte correspond au fichier SHA256SUMS.txt.
 
 ## Stack
@@ -45,10 +47,14 @@ Le build desktop compile l’interface puis teste la lecture des ressources rée
 
 ```bash
 npm run lint
+npm run test:unit
 npm run build
 npm run test:ui
 npm run test:flows
+npm run test:dashboard
+npm run test:workspace
 cd src-tauri
+cargo clippy --all-targets -- -D warnings
 cargo test --lib
 ```
 
@@ -78,22 +84,28 @@ src/
     layout/            # TitleBar, Sidebar
     modals/            # palette, aide, mise à jour
     ui/                # boutons, toasts, menus, graphiques
-  hooks/               # projets, logs, métriques, opérations serveur
-  lib/                 # Tauri, actions serveur, préférences, thème
+  hooks/               # projets, logs, aperçu, raccourcis, métriques, opérations serveur
+  lib/                 # Tauri, PTY, actions serveur, préférences, thème
   styles/
+mcp/
+  server.mjs           # serveur MCP v2 (15 outils, 5 ressources, 3 prompts, pont direct + mode hors ligne)
 src-tauri/src/
-  lib.rs             # état de l'app, cycle de vie, commandes projets/serveurs
-  process_manager.rs # spawn/kill des process + streaming logs
-  system_metrics.rs  # télémétrie CPU/RAM + Auto-Guard RAM
-  port_inspector.rs  # scan des ports TCP (API native) + arrêt protégé
-  updater.rs         # téléchargement vérifié (SHA-256) et installation des mises à jour
-  env_files.rs       # lecture/écriture des fichiers .env
-  tunnel.rs          # tunnels localtunnel, un par port, arrêt explicite
-  shortcut.rs        # raccourci global d'affichage de la fenêtre
-  system.rs          # intégrations Windows (VS Code, explorateur, notifications, autostart)
-  config_store.rs    # persistance atomique (tmp + rename, quarantaine)
-  project_scanner.rs # détection de stack + branche git
-  tray_menu.rs       # icône et panneau de la zone de notification
+  lib.rs               # état de l'app, cycle de vie, commandes projets/serveurs
+  mcp_bridge.rs        # pont HTTP local 127.0.0.1 sécurisé pour MCP v2 (Bearer + Origin/Host)
+  process_manager.rs   # spawn/kill des process + ring buffer logs + streaming
+  pty_manager.rs       # sessions ConPTY Windows (PowerShell, CMD, Git Bash)
+  system_metrics.rs    # télémétrie CPU/RAM + Auto-Guard RAM
+  port_inspector.rs    # scan des ports TCP (API native) + arrêt protégé
+  updater.rs           # téléchargement vérifié (SHA-256) et installation des mises à jour
+  env_files.rs         # lecture/écriture des fichiers .env
+  tunnel.rs            # tunnels localtunnel, un par port, arrêt explicite
+  shortcut.rs          # raccourci global d'affichage de la fenêtre
+  system.rs            # intégrations Windows, journal crash.log et rapport diagnostic
+  config_store.rs      # persistance atomique (tmp + rename, quarantaine)
+  project_scanner.rs   # détection de stack + branche git
+  project_icons.rs     # extraction des icônes de projets
+  project_lock.rs      # verrou inter-processus partagé avec MCP
+  tray_menu.rs         # icône et panneau de la zone de notification
 ```
 
 ## Config utilisateur
