@@ -1,6 +1,7 @@
 import React from 'react';
+import SprintBotSvg from './SprintBotSvg';
 
-/** Minimal rotating ring loader with label underneath for loading states across Sprint. */
+/** Mascotte animée Sprint en mode working pour les états de chargement. */
 export default function SprintLoader({ label = 'Chargement', detail = null, compact = false, className = '' }) {
   return (
     <div
@@ -8,10 +9,12 @@ export default function SprintLoader({ label = 'Chargement', detail = null, comp
       role="status"
       aria-live="polite"
     >
-      <svg viewBox="0 0 32 32" className="sprint-loader-svg" aria-hidden="true">
-        <circle className="sprint-loader-track" cx="16" cy="16" r="12" />
-        <circle className="sprint-loader-arc" cx="16" cy="16" r="12" />
-      </svg>
+      <SprintBotSvg
+        state="working"
+        color="sprint"
+        interactive={false}
+        size={compact ? 38 : 64}
+      />
       {label && <span className="sprint-loader-label">{label}</span>}
       {detail && <span className="sprint-loader-detail">{detail}</span>}
     </div>

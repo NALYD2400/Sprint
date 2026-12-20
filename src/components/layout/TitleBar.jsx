@@ -3,14 +3,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Square, Minus, Sun, X, createLucideIcon } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { triggerToast } from '../../lib/toastBus';
-import logo from '../../assets/navigation/logo.webp';
+import SprintBotSvg from '../ui/SprintBotSvg';
 
 // Lucide 0.468.0 Moon (ISC), matching the icon used by Nivra.
 const NivraMoon = createLucideIcon('Moon', [
   ['path', { d: 'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z', key: 'a7tn18' }],
 ]);
 
-export default function TitleBar({ runningCount = 0, dark = true, onToggleTheme }) {
+export default function TitleBar({ runningCount = 0, errorCount = 0, dark = true, onToggleTheme }) {
+  const mascotState = errorCount > 0 ? 'error' : runningCount > 0 ? 'working' : 'idle';
+  const mascotColor = errorCount > 0 ? 'coral' : 'sprint';
   const maximizePending = useRef(false);
   const [minimizeToTray, setMinimizeToTray] = useState(
     () => readStoredSetting('minimize_to_tray') !== 'false',
@@ -101,11 +103,12 @@ export default function TitleBar({ runningCount = 0, dark = true, onToggleTheme 
       className="h-14 shrink-0 w-full flex items-center justify-between pl-2.5 select-none z-50 text-xs cursor-default"
     >
       <div data-tauri-drag-region className="flex items-center gap-3 min-w-0 pointer-events-none">
-        <img
-          src={logo}
-          alt=""
-          draggable="false"
-          className="w-10 h-10"
+        <SprintBotSvg
+          state={mascotState}
+          color={mascotColor}
+          size={36}
+          interactive={false}
+          float={false}
         />
         <span className="sprint-wordmark">Sprint<span className="sprint-wordmark-dot">.</span></span>
         {runningCount > 0 && (

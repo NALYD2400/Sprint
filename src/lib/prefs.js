@@ -19,6 +19,7 @@ export const DEFAULT_PREFS = {
   theme: 'dark', // 'system' | 'dark' | 'light'
   textSize: 'md',
   reduceMotion: 'system', // 'system' | 'on' | 'off'
+  animatedMascot: true,
   sidebarCollapsed: false,
   favoriteProjectIds: [],
   projectOrder: [],
@@ -45,6 +46,7 @@ export function loadPrefs() {
       ...DEFAULT_PREFS,
       ...saved,
       theme,
+      animatedMascot: saved?.animatedMascot !== false,
       favoriteProjectIds: Array.isArray(saved?.favoriteProjectIds)
         ? [...new Set(saved.favoriteProjectIds.filter((id) => typeof id === 'string'))]
         : [],
@@ -135,6 +137,7 @@ export function applyPrefs(prefs) {
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   root.dataset.motion = reduced ? 'reduce' : 'full';
+  root.dataset.mascot = prefs.animatedMascot === false ? 'static' : 'animated';
   applyTheme(resolveTheme(prefs.theme), reduced);
   const size = TEXT_SIZES.find((s) => s.id === prefs.textSize) || TEXT_SIZES[1];
   applyZoom(size.zoom);

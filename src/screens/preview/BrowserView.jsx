@@ -23,7 +23,7 @@ import {
 import { triggerToast } from '../../lib/toastBus';
 import { useServerLogs } from '../../hooks/useServerLogs';
 import useServerOperations from '../../hooks/useServerOperations';
-import { startServer, stopServer } from '../../lib/serverActions';
+import { restartServer, startServer, stopServer } from '../../lib/serverActions';
 import EmptyState from '../../components/ui/EmptyState';
 import SprintLoader from '../../components/ui/SprintLoader';
 import { loadPreviewPrefs, savePreviewPrefs } from './previewPrefs';
@@ -355,6 +355,19 @@ export default function BrowserView({
       setStoppingId(null);
     }
   };
+  const restart = async (target = server) => {
+    if (!target || getOperation(target.id)) return;
+    try {
+      await restartServer({ root: target.projectRoot }, target);
+      if (target.id === server?.id) setFrameKey((key) => key + 1);
+    } catch (reason) {
+      triggerToast({
+        title: 'Redémarrage impossible',
+        message: String(reason),
+        type: 'error',
+      });
+    }
+  };
 
   let localTarget = false;
   try {
@@ -469,22 +482,37 @@ export default function BrowserView({
                   <span>· :{server.port}</span>
                 </span>
               </div>
-              <button
-                type="button"
-                className={`quiet-button preview-server-action ${serverLive ? 'is-stop' : 'is-start'}`}
-                disabled={serverPending || !!stoppingId || starting}
-                aria-label={`${serverLive ? 'Arrêter' : 'Lancer'} ${server.projectName} · ${server.name}`}
-                onClick={() => (serverLive ? stop(server) : start(server))}
-              >
-                {serverPending ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : serverLive ? (
-                  <Square size={12} />
-                ) : (
-                  <Play size={12} />
+              <div className="flex items-center gap-1.5 shrink-0">
+                {serverLive && (
+                  <button
+                    type="button"
+                    className="quiet-button preview-server-action is-restart"
+                    disabled={serverPending || !!stoppingId || starting}
+                    aria-label={`Redémarrer ${server.projectName} · ${server.name}`}
+                    title="Redémarrer le serveur"
+                    onClick={() => restart(server)}
+                  >
+                    <RotateCw size={12} />
+                    <span>Redémarrer</span>
+                  </button>
                 )}
-                <span>{serverPending ? 'Patientez…' : serverLive ? 'Arrêter' : 'Lancer'}</span>
-              </button>
+                <button
+                  type="button"
+                  className={`quiet-button preview-server-action ${serverLive ? 'is-stop' : 'is-start'}`}
+                  disabled={serverPending || !!stoppingId || starting}
+                  aria-label={`${serverLive ? 'Arrêter' : 'Lancer'} ${server.projectName} · ${server.name}`}
+                  onClick={() => (serverLive ? stop(server) : start(server))}
+                >
+                  {serverPending ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : serverLive ? (
+                    <Square size={12} />
+                  ) : (
+                    <Play size={12} />
+                  )}
+                  <span>{serverPending ? 'Patientez…' : serverLive ? 'Arrêter' : 'Lancer'}</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -674,10 +702,15 @@ export default function BrowserView({
 
       <div
         className={
-          'preview-stage' + (mode !== 'desktop' ? ' device' : '') + (mode === 'dual' ? ' dual' : '')
+          'preview-stage' +
+          (!server ? ' is-empty' : '') +
+          (mode !== 'desktop' ? ' device' : '') +
+          (mode === 'dual' ? ' dual' : '')
         }
       >
-        {mode === 'dual' ? (
+        {!server ? (
+          offline
+        ) : mode === 'dual' ? (
           <>
             {frame('Ordinateur', 1280, 800)}
             {frame('Mobile', 390, 844)}

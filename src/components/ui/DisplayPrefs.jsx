@@ -1,6 +1,8 @@
 import React from 'react';
 import { Type, Zap, Sun, Moon, Monitor } from 'lucide-react';
 import { TEXT_SIZES } from '../../lib/prefs';
+import ToggleSwitch from './ToggleSwitch';
+import SprintBotSvg from './SprintBotSvg';
 
 function Segmented({ label, value, options, onChange, renderOption }) {
   return (
@@ -121,6 +123,28 @@ export default function DisplayPrefs({ prefs, onChange }) {
           onChange={(reduceMotion) => onChange({ reduceMotion })}
         />
 
+      </div>
+
+      <div className="flex items-center justify-between gap-4 pt-2 border-t border-[var(--line)]">
+        <div className="flex items-center gap-3 min-w-0">
+          <SprintBotSvg
+            state={prefs.animatedMascot === false ? 'idle' : 'search'}
+            size={36}
+            interactive={false}
+            animated={prefs.animatedMascot !== false}
+          />
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-[var(--text-hi)]">Mascotte animée</div>
+            <div className="text-[12px] text-[var(--text-mid)]">
+              Suivi du curseur, clignements et états en direct. Désactivez pour un rendu statique (0 % CPU).
+            </div>
+          </div>
+        </div>
+        <ToggleSwitch
+          checked={prefs.animatedMascot !== false}
+          onChange={(next) => onChange({ animatedMascot: next })}
+          label="Mascotte animée"
+        />
       </div>
     </section>
   );

@@ -95,6 +95,17 @@
 .preview-stage.device {
   padding: 8px;
 }
+.preview-stage.is-empty,
+.preview-stage.is-empty.device {
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin-top: 12px;
+  overflow: visible;
+}
 .preview-stage:not(.device) .preview-frame {
   border: 0;
   border-radius: 0;

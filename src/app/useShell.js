@@ -192,6 +192,21 @@ export function useShell() {
     [projects],
   );
 
+  const errorServersCount = useMemo(
+    () =>
+      projects.reduce(
+        (count, project) =>
+          count +
+          (project.servers || []).filter(
+            (server) =>
+              server.state === 'error' ||
+              (server.state !== 'running' && server.state !== 'starting' && Boolean(server.lastExitReason)),
+          ).length,
+        0,
+      ),
+    [projects],
+  );
+
   const handleOpenTerminal = useCallback(
     (serverId) => {
       openLogTab(serverId, { navigate: true });
@@ -244,6 +259,7 @@ export function useShell() {
     reloadProjects,
     loading,
     activeServersCount,
+    errorServersCount,
     handleOpenTerminal,
     handleOpenBrowser,
     handleAddProject,

@@ -54,6 +54,7 @@ function AppShell() {
 
       <TitleBar
         runningCount={shell.activeServersCount}
+        errorCount={shell.errorServersCount}
         dark={resolveTheme(shell.prefs.theme) === 'dark'}
         onToggleTheme={() =>
           shell.updatePrefs({

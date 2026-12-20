@@ -73,21 +73,21 @@ export default function WorkspaceServerLauncher({
 
   return (
     <div className="workspace-launcher">
-      <div className="workspace-launcher-head">
-        <h2>{isPreview ? 'Aucun aperçu ouvert' : 'Aucune console ouverte'}</h2>
-        <p>
-          {totalEligible
-            ? isPreview
-              ? 'Choisissez un serveur web ou lancez-le directement pour l’afficher ici.'
-              : 'Choisissez une console, lancez un serveur ou ouvrez un terminal Windows.'
-            : isPreview
-              ? 'Ajoutez un serveur avec un port dans vos projets pour l’afficher ici.'
-              : 'Ajoutez un projet pour superviser ses serveurs et suivre leurs logs ici.'}
-        </p>
-      </div>
+      <div className="workspace-launcher-top">
+        <div className="workspace-launcher-head">
+          <h2>{isPreview ? 'Aucun aperçu ouvert' : 'Aucune console ouverte'}</h2>
+          <p>
+            {totalEligible
+              ? isPreview
+                ? 'Choisissez un serveur web ou lancez-le directement pour l’afficher ici.'
+                : 'Choisissez une console, lancez un serveur ou ouvrez un terminal Windows.'
+              : isPreview
+                ? 'Ajoutez un serveur avec un port dans vos projets pour l’afficher ici.'
+                : 'Ajoutez un projet pour superviser ses serveurs et suivre leurs logs ici.'}
+          </p>
+        </div>
 
-      {totalEligible > 0 ? (
-        <>
+        {totalEligible > 0 && (
           <div className="workspace-launcher-bar">
             <label className="workspace-search workspace-launcher-search">
               <Search size={14} aria-hidden="true" />
@@ -117,8 +117,11 @@ export default function WorkspaceServerLauncher({
               </div>
             )}
           </div>
+        )}
+      </div>
 
-          <div className="workspace-launcher-list" aria-label="Liste des serveurs disponibles">
+      {totalEligible > 0 ? (
+        <div className="workspace-launcher-list" aria-label="Liste des serveurs disponibles">
             {groups.length === 0 ? (
               <div className="workspace-launcher-empty" role="status">
                 <p>Aucun serveur trouvé pour « {query} ».</p>
@@ -206,8 +209,7 @@ export default function WorkspaceServerLauncher({
                 </section>
               ))
             )}
-          </div>
-        </>
+        </div>
       ) : (
         <div className="workspace-empty-actions">
           <button type="button" className="btn" onClick={onGoToProjects}>

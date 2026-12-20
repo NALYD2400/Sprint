@@ -18,6 +18,7 @@ export default function SplitPanelHeader({
   server,
   onStart,
   onStop,
+  onRestart,
   onRestartTerminal,
   onDetach,
   onStartDrag,
@@ -80,6 +81,19 @@ export default function SplitPanelHeader({
       >
         <ChevronDown size={13} aria-hidden="true" />
       </button>
+      {server && !isPty && live && (
+        <button
+          type="button"
+          className="quiet-button terminal-pane-action is-restart"
+          disabled={pending}
+          onClick={() => onRestart?.(server)}
+          aria-label={`Redémarrer ${server.name} · Console ${paneNumber}`}
+          title="Redémarrer le serveur"
+        >
+          <RotateCw size={12} />
+          <span>Redémarrer</span>
+        </button>
+      )}
       {server && !isPty && (
         <button
           type="button"

@@ -167,7 +167,12 @@ export default function IntegrationsSettings({
         <SettingRow
           title={
             <span className="inline-flex items-center gap-2">
-              <McpMark />
+              <McpMark
+                size={28}
+                state={lastTest?.ok === false ? 'error' : testingMcp || bridgeActive ? 'working' : 'idle'}
+                color={lastTest?.ok === false ? 'coral' : 'sprint'}
+                interactive
+              />
               <span>Serveur MCP Sprint</span>
               {mcpStatus && (
                 <span className={`mcp-status-pill${bridgeActive ? ' is-live' : ''}`}>

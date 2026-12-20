@@ -57,6 +57,7 @@ function TerminalPanel({
   onFocusLeaf,
   onStart,
   onStop,
+  onRestart,
   onTerminalStatusChange,
   onRestartTerminal,
   onDetach,
@@ -240,6 +241,7 @@ function TerminalPanel({
           server={server}
           onStart={onStart}
           onStop={onStop}
+          onRestart={onRestart}
           onRestartTerminal={onRestartTerminal}
           onDetach={onDetach}
           onStartDrag={onStartDrag}
@@ -550,6 +552,7 @@ function LogLayoutBranch({
   onFocusLeaf,
   onStartServer,
   onStopServer,
+  onRestartServer,
   onTerminalStatusChange,
   onRestartTerminal,
   onDetachPane,
@@ -591,6 +594,7 @@ function LogLayoutBranch({
           onFocusLeaf={onFocusLeaf}
           onStart={onStartServer}
           onStop={onStopServer}
+          onRestart={onRestartServer}
           onTerminalStatusChange={onTerminalStatusChange}
           onRestartTerminal={onRestartTerminal}
           onDetach={onDetachPane}
@@ -657,6 +661,7 @@ function LogLayoutBranch({
     onFocusLeaf,
     onStartServer,
     onStopServer,
+    onRestartServer,
     onTerminalStatusChange,
     onRestartTerminal,
     onDetachPane,
@@ -897,6 +902,8 @@ export default function TerminalView({
     performServerAction('start', { root: server.projectRoot }, server, { silent: true });
   const handleStopServer = (server) =>
     performServerAction('stop', { root: server.projectRoot }, server);
+  const handleRestartServer = (server) =>
+    performServerAction('restart', { root: server.projectRoot }, server);
 
   if (!allServers.length) {
     return (
@@ -1009,24 +1016,39 @@ export default function TerminalView({
                   <span>Relancer</span>
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className={`quiet-button logs-server-action ${primaryLive ? 'is-stop' : 'is-start'}`}
-                  disabled={primaryPending}
-                  aria-label={`${primaryLive ? 'Arrêter' : 'Lancer'} ${primaryServer.projectName} · ${primaryServer.name}`}
-                  onClick={() =>
-                    primaryLive ? handleStopServer(primaryServer) : handleStartServer(primaryServer)
-                  }
-                >
-                  {primaryPending ? (
-                    <Loader2 size={13} className="animate-spin" />
-                  ) : primaryLive ? (
-                    <Square size={12} />
-                  ) : (
-                    <Play size={12} />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {primaryLive && (
+                    <button
+                      type="button"
+                      className="quiet-button logs-server-action is-restart"
+                      disabled={primaryPending}
+                      aria-label={`Redémarrer ${primaryServer.projectName} · ${primaryServer.name}`}
+                      title="Redémarrer le serveur"
+                      onClick={() => handleRestartServer(primaryServer)}
+                    >
+                      <RotateCw size={12} />
+                      <span>Redémarrer</span>
+                    </button>
                   )}
-                  <span>{primaryPending ? 'Patientez…' : primaryLive ? 'Arrêter' : 'Lancer'}</span>
-                </button>
+                  <button
+                    type="button"
+                    className={`quiet-button logs-server-action ${primaryLive ? 'is-stop' : 'is-start'}`}
+                    disabled={primaryPending}
+                    aria-label={`${primaryLive ? 'Arrêter' : 'Lancer'} ${primaryServer.projectName} · ${primaryServer.name}`}
+                    onClick={() =>
+                      primaryLive ? handleStopServer(primaryServer) : handleStartServer(primaryServer)
+                    }
+                  >
+                    {primaryPending ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : primaryLive ? (
+                      <Square size={12} />
+                    ) : (
+                      <Play size={12} />
+                    )}
+                    <span>{primaryPending ? 'Patientez…' : primaryLive ? 'Arrêter' : 'Lancer'}</span>
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -1127,6 +1149,7 @@ export default function TerminalView({
             onFocusLeaf={onFocusLeaf}
             onStartServer={handleStartServer}
             onStopServer={handleStopServer}
+            onRestartServer={handleRestartServer}
             onTerminalStatusChange={onTerminalStatusChange}
             onRestartTerminal={onRestartTerminal}
             onDetachPane={onDetachPane}
