@@ -1,3 +1,4 @@
+import { isErrorLine } from './logSeverity';
 import { isTauriEnv } from './tauri';
 
 const MAX_LOG_LINES = 2000;
@@ -19,7 +20,7 @@ function parseLogLine(rawText) {
 
   return {
     clean,
-    isError: lower.includes('error') || lower.includes('failed') || lower.includes('uncaught'),
+    isError: isErrorLine(clean),
     isSuccess:
       lower.includes('ready in') || lower.includes('success') || lower.includes('finished'),
     isInfo: lower.includes('vite') || lower.includes('tauri') || lower.includes('running'),

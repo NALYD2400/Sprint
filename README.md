@@ -10,7 +10,7 @@ Superviseur de processus de développement local haute performance — moteur na
 - **Télémétrie CPU/RAM** : consommation par serveur (process racine + enfants), rafraîchie toutes les 2 s.
 - **Inspecteur de ports TCP** : scan natif via l'API Windows (`GetExtendedTcpTable`), vue groupée par priorité (*Conflits détectés* avec bouton « Libérer et lancer », *Mes projets* avec Aperçu/Logs/Relancer/Arrêter en 1 clic, *Applications*, et *Système Windows* protégé et masqué par défaut).
 - **Auto-Restart Anti-Crash** : relance automatique d'un serveur qui plante (max 3 relances / 2 min).
-- **Auto-Guard RAM** : redémarrage automatique d'un serveur qui dépasse sa limite de mémoire configurée (cooldown 30 s).
+- **Auto-Guard RAM** : redémarrage automatique d'un serveur qui dépasse la limite de mémoire que vous lui fixez (aucune par défaut, max 3 relances / 10 min).
 - **Tunnels publics** : partage d'un port local via localtunnel en un clic, process tracké et nettoyé à la fermeture.
 - **Palette de commandes** (`Ctrl+K`) : navigation, projets, VS Code, terminaux — entièrement navigable au clavier.
 - **Zone de notification Windows** : panneau d’accès rapide dans le thème de Sprint, liste et état des serveurs, lancement/arrêt individuel ou groupé, accès aux logs et aux paramètres. Un double-clic ouvre la fenêtre principale ; Échap ou un clic ailleurs ferme le panneau.

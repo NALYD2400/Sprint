@@ -1,0 +1,31 @@
+{
+  "errors": [
+    "Error: listen EADDRINUSE: address already in use :::3000",
+    "Found 3 errors. Watching for file changes.",
+    "Found 10 errors",
+    "Tests: 3 failed, 0 passed",
+    "TypeError: x is not a function",
+    "src/app.ts(3,5): error TS2304: Cannot find name 'x'.",
+    "C:\\app\\main.c:10:error: expected ;",
+    "thread 'main' panicked at src/main.rs:4",
+    "Error: 0 items returned",
+    "Uncaught Exception",
+    "Build failed.",
+    "GET /api/users failed",
+    "error: 0x80070005"
+  ],
+  "others": [
+    "Found 0 errors. Watching for file changes.",
+    "webpack compiled with 0 errors",
+    "Tests: 0 failed, 12 passed",
+    "errors: 0, warnings: 2",
+    "failed=0",
+    "No errors found",
+    "Build finished with 0 error(s)",
+    "GET /api/errors 200",
+    "hmr update /src/components/ErrorBoundary.jsx",
+    "Local: http://localhost:3000/errors?error=1",
+    "VITE ready in 120 ms",
+    ""
+  ]
+}

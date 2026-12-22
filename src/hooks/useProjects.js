@@ -152,6 +152,18 @@ export function useProjects() {
       });
     }));
 
+    track(subscribeTauri('server-guard-paused', (event) => {
+      if (disposed) return;
+      const { server_id, ram_mb, limit_mb } = event.payload || {};
+      const found = findServer(projectsRef.current, server_id);
+      triggerToast({
+        title: 'Limite mémoire trop basse',
+        message: `${found?.server.name || 'Un serveur'} utilise ${Math.round(ram_mb || 0)} Mo après 3 relances (limite ${limit_mb} Mo). Sprint ne le relance plus : augmentez la limite ou videz-la.`,
+        type: 'warning',
+        duration: 12000,
+      });
+    }));
+
     track(subscribeTauri('server-status-changed', (event) => {
       if (disposed) return;
       const { server_id, state, pid, intentional, exit_code, exit_error } = event.payload;

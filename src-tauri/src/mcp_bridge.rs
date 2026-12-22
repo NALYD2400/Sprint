@@ -946,7 +946,7 @@ async fn dispatch_request(
                                 port: body.port.unwrap_or(default_port),
                                 state: "stopped".into(),
                                 env: HashMap::new(),
-                                ram_limit: Some(500),
+                                ram_limit: None,
                             };
                             let _ = change_projects(ProjectChange::AddServer {
                                 project_id: project.id.clone(),
@@ -992,7 +992,7 @@ async fn dispatch_request(
                             port: body.port.unwrap_or(default_port),
                             state: "stopped".into(),
                             env: HashMap::new(),
-                            ram_limit: Some(500),
+                            ram_limit: None,
                         }],
                     };
                     let _ = change_projects(ProjectChange::AddProject { project })?;
@@ -1044,7 +1044,7 @@ async fn dispatch_request(
                     port: body.port,
                     state: "stopped".into(),
                     env: HashMap::new(),
-                    ram_limit: body.ram_limit.or(Some(500)),
+                    ram_limit: body.ram_limit,
                 };
                 let server_id = server.id.clone();
                 let updated = change_projects(ProjectChange::AddServer {

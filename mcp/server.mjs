@@ -42,6 +42,28 @@ export function projectsFile() {
   return path.join(configDir(), 'projects.json');
 }
 
+export function settingsFile() {
+  return path.join(configDir(), 'settings.json');
+}
+
+/**
+ * Hors ligne, le pont ne peut pas vérifier l'autorisation : on lit le même réglage que lui.
+ * Sans fichier, le contrôle est permis comme dans l'application ; un fichier illisible le refuse.
+ */
+function offlineControlError() {
+  const file = settingsFile();
+  if (!existsSync(file)) return null;
+  const settings = readJson(file);
+  if (settings && typeof settings === 'object' && settings.mcp_allow_control !== false) return null;
+  return {
+    ok: false,
+    code: 'CONTROL_DISABLED',
+    error: settings
+      ? 'Le contrôle par l’IA est désactivé dans les paramètres Sprint (mode lecture seule).'
+      : 'Les paramètres Sprint sont illisibles : modification refusée par sécurité.',
+  };
+}
+
 export function bridgeFile() {
   return path.join(configDir(), 'bridge.json');
 }
@@ -392,6 +414,8 @@ export function listProjects() {
 }
 
 export function connectProject({ root, name, command, port, serverName } = {}) {
+  const denied = offlineControlError();
+  if (denied) return denied;
   if (!root) return { ok: false, error: 'Le chemin du dossier est obligatoire.' };
   const inspected = inspectProject(root);
   if (!inspected.ok) return inspected;
@@ -442,7 +466,7 @@ function connectInspected(inspected, { name, command, port, serverName }) {
           port: nextPort,
           state: 'stopped',
           env: {},
-          ramLimit: 500,
+          ramLimit: null,
         }];
     project = { ...existing, name: nextName, framework: existing.framework || inspected.framework, servers: kept };
     loaded.projects = loaded.projects.map((item) => (item.id === existing.id ? project : item));
@@ -462,7 +486,7 @@ function connectInspected(inspected, { name, command, port, serverName }) {
         port: nextPort,
         state: 'stopped',
         env: {},
-        ramLimit: 500,
+        ramLimit: null,
       }],
     };
     loaded.projects.push(project);
@@ -484,7 +508,9 @@ function connectInspected(inspected, { name, command, port, serverName }) {
   };
 }
 
-export function addServerOffline({ projectId, name, command, port = 0, ramLimit = 500 } = {}) {
+export function addServerOffline({ projectId, name, command, port = 0, ramLimit = null } = {}) {
+  const denied = offlineControlError();
+  if (denied) return denied;
   if (!projectId) return { ok: false, error: 'projectId est obligatoire.' };
   if (!String(name || '').trim() || !String(command || '').trim()) {
     return { ok: false, error: 'Le nom et la commande du serveur sont obligatoires.' };
@@ -502,7 +528,7 @@ export function addServerOffline({ projectId, name, command, port = 0, ramLimit 
         port: Number(port) || 0,
         state: 'stopped',
         env: {},
-        ramLimit: ramLimit === null ? null : Number(ramLimit),
+        ramLimit: ramLimit == null ? null : Number(ramLimit),
       };
       project.servers = [...(project.servers || []), server];
       const invalid = validate(loaded.projects);
@@ -527,6 +553,8 @@ export function addServerOffline({ projectId, name, command, port = 0, ramLimit 
 }
 
 export function updateServerOffline({ serverId, name, command, port, ramLimit } = {}) {
+  const denied = offlineControlError();
+  if (denied) return denied;
   if (!serverId) return { ok: false, error: 'serverId est obligatoire.' };
   try {
     return withProjectLock(() => {
@@ -566,6 +594,8 @@ export function updateServerOffline({ serverId, name, command, port, ramLimit } 
 }
 
 export function disconnectOffline({ projectId, serverId } = {}) {
+  const denied = offlineControlError();
+  if (denied) return denied;
   if (!projectId && !serverId) {
     return { ok: false, error: 'Indiquez projectId ou serverId.' };
   }
@@ -724,7 +754,7 @@ const tools = [
         name: { type: 'string', description: 'Nom du serveur (ex. API, Frontend, Worker).' },
         command: { type: 'string', description: 'Commande de lancement (ex. npm run api).' },
         port: { type: 'integer', minimum: 0, maximum: 65535, description: 'Port TCP (0 = sans port).' },
-        ramLimit: { type: ['integer', 'null'], minimum: 1, description: 'Limite RAM en Mo (défaut 500, ou null pour désactiver).' },
+        ramLimit: { type: ['integer', 'null'], minimum: 1, description: 'Limite RAM en Mo (aucune limite par défaut).' },
       },
       required: ['projectId', 'name', 'command'],
       additionalProperties: false,

@@ -91,7 +91,7 @@ export default function AddProjectModal({ isOpen, onClose, onAddProject, onAdded
           name: 'dev',
           command: serverCommand.trim(),
           port: Number(serverPort),
-          ramLimit: 500,
+          ramLimit: null,
           state: 'stopped',
           env: {},
         },
