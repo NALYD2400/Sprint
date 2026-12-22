@@ -29,11 +29,12 @@ async function verifyMcpConnect(page, check) {
     await page.locator('.mcp-status-pill.is-live').isVisible(),
     'mcp live bridge status indicator is visible',
   );
-  const mark = mcpButton.locator('img');
+  const mark = mcpButton.locator('.mcp-mark svg');
+  await mark.waitFor();
   check(
-    await mark.evaluate(async (node) => {
-      if (node.decode) await node.decode();
-      return node.naturalWidth > 0 && node.currentSrc.includes('sprint-mascot-transparent');
+    await mark.evaluate((node) => {
+      const { width, height } = node.getBoundingClientRect();
+      return width > 0 && height > 0 && node.querySelectorAll('path').length > 0;
     }),
     'mcp button uses the sprint mascot',
   );
