@@ -1,0 +1,49 @@
+name: Version d'essai
+
+# Une pull request qui prépare une version fournit l'exécutable portable à essayer avant de publier.
+on:
+  pull_request:
+    paths:
+      - 'docs/releases/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    name: Exécutable portable (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build installer and portable executable
+        run: npm run tauri build
+
+      - name: Upload portable executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sprint_portable_essai
+          path: src-tauri/target/release/sprint.exe
+          if-no-files-found: error
+          retention-days: 14
