@@ -91,12 +91,3 @@ export function openUrl(url) {
     triggerToast({ title: "Impossible d'ouvrir le navigateur", message: String(e), type: 'error' })
   );
 }
-
-/** Première URL locale utilisable d'un projet (serveur en marche de préférence). */
-export function projectUrl(project) {
-  const servers = project.servers || [];
-  const pick = servers.find((s) => s.state === 'running' && (s.url || s.port > 0)) || servers.find((s) => s.url || s.port > 0);
-  if (project.url) return project.url;
-  if (!pick) return null;
-  return pick.url || `http://localhost:${pick.port}`;
-}
