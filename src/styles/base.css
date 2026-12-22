@@ -28,7 +28,6 @@
   --surface-1: #070a0c;
   --surface-2: #12181a;
   --surface-3: #1c282a;
-  --bg-panel: #101416;
   --bg-elevated: #12181a;
 
   --line: rgba(255, 255, 255, 0.07);
@@ -41,9 +40,7 @@
   --radius-panel: 12px;
   --radius-ctl: 8px;
   --layer-menu: 40;
-  --layer-modal: 50;
   --layer-toast: 80;
-  --layer-accessibility: 200;
 
   /* Couleurs du logo : menthe, avec le violet en second plan */
   --accent-color: #2ee0cc;
@@ -282,22 +279,6 @@ select:focus {
     box-shadow: 0 0 0 5px rgba(52, 211, 153, 0);
   }
 }
-@keyframes sprint-loader-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@keyframes sprint-loader-pulse {
-  0%,
-  100% {
-    opacity: 0.9;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.82);
-  }
-}
 
 .animate-fadeIn {
   animation: sprint-fade-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -342,28 +323,6 @@ select:focus {
 .sprint-loader.is-compact {
   gap: 8px;
 }
-.sprint-loader-svg {
-  width: 28px;
-  height: 28px;
-}
-.sprint-loader.is-compact .sprint-loader-svg {
-  width: 22px;
-  height: 22px;
-}
-.sprint-loader-track {
-  fill: none;
-  stroke: var(--line);
-  stroke-width: 2.5;
-}
-.sprint-loader-arc {
-  fill: none;
-  stroke: var(--accent-color);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-dasharray: 46 34;
-  transform-origin: 16px 16px;
-  animation: sprint-loader-spin 0.85s linear infinite;
-}
 .sprint-loader-label {
   font-size: 13px;
   font-weight: 500;
@@ -381,7 +340,6 @@ select:focus {
   .animate-scaleUp,
   .animate-slideUp,
   .live-dot,
-  .sprint-loader-arc,
   .page-enter,
   .settings-section-enter,
   .projects-filter-transition,
@@ -512,7 +470,6 @@ select optgroup {
   --surface-1: #f3f7f6;
   --surface-2: #ffffff;
   --surface-3: #e7f3f0;
-  --bg-panel: #ffffff;
   --bg-elevated: #ffffff;
 
   --line: rgba(8, 40, 36, 0.08);
