@@ -44,12 +44,18 @@ jobs:
       - name: Build frontend
         run: npm run build
 
-      - name: Run Playwright UI & flows tests
-        run: |
-          npm run test:ui
-          npm run test:flows
-          npm run test:dashboard
-          npm run test:workspace
+      # One command per step: PowerShell only reports the exit code of the last one.
+      - name: Playwright UI tests
+        run: npm run test:ui
+
+      - name: Playwright server flows tests
+        run: npm run test:flows
+
+      - name: Playwright dashboard tests
+        run: npm run test:dashboard
+
+      - name: Playwright workspace tests
+        run: npm run test:workspace
 
       - name: Cargo clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

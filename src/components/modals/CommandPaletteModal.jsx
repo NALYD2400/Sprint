@@ -47,12 +47,16 @@ export default function CommandPaletteModal({
   const listRef = useRef(null);
   const titleId = useId();
   const resultsId = useId();
-  useEffect(() => {
+  // Reset while rendering, not in an effect: otherwise the palette reopens with the
+  // previous search for an instant and wipes whatever was typed in the meantime.
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
     if (isOpen) {
       setQuery('');
       setActiveIndex(0);
     }
-  }, [isOpen]);
+  }
 
   const items = useMemo(() => {
     const pages = [

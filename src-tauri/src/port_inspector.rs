@@ -426,7 +426,7 @@ mod win_icon {
                     let color_bytes = read_bitmap_bgra(hdc, icon_info.hbm_color, bmp.bm_width, bmp.bm_height);
                     let encoded = color_bytes.and_then(|mut bgra| {
                         let mut has_alpha = false;
-                        for px in bgra.chunks_exact_mut(4) {
+                        for px in bgra.as_chunks_mut::<4>().0 {
                             px.swap(0, 2);
                             if px[3] != 0 {
                                 has_alpha = true;
@@ -434,7 +434,7 @@ mod win_icon {
                         }
                         if !has_alpha && !icon_info.hbm_mask.is_null() {
                             if let Some(mask) = read_bitmap_bgra(hdc, icon_info.hbm_mask, bmp.bm_width, bmp.bm_height) {
-                                for (px, m) in bgra.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+                                for (px, m) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(mask.as_chunks::<4>().0) {
                                     px[3] = if m[0] > 127 && m[1] > 127 && m[2] > 127 { 0 } else { 255 };
                                 }
                             }
