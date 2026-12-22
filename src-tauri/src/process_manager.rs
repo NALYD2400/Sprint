@@ -138,15 +138,72 @@ pub(crate) fn strip_ansi(input: &str) -> String {
     out
 }
 
+const ERROR_KEYWORDS: &[&str] = &[
+    "error", "failed", "uncaught", "exception", "panic", "eaddrinuse", "fatal",
+];
+
+/// Découpe une ligne en mots sans ponctuation finale ; `:` et `=` sont conservés comme mots séparés.
+fn log_words(line: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (index, ch) in line.char_indices() {
+        let is_assignment = matches!(ch, ':' | '=');
+        let is_separator = is_assignment
+            || ch.is_whitespace()
+            || matches!(
+                ch,
+                '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';' | '|'
+            );
+        if !is_separator {
+            start.get_or_insert(index);
+            continue;
+        }
+        if let Some(from) = start.take() {
+            words.push(line[from..index].trim_end_matches(['.', '!', '?']));
+        }
+        if is_assignment {
+            words.push(&line[index..index + 1]);
+        }
+    }
+    if let Some(from) = start {
+        words.push(line[from..].trim_end_matches(['.', '!', '?']));
+    }
+    words
+}
+
+/// Ignore les bilans à zéro (« 0 errors », « failed: 0 ») et les mots contenus dans un chemin ou une URL.
+/// Même règle que `isErrorLine` (src/lib/logSeverity.js).
 fn is_error_text(clean: &str) -> bool {
+    let has_keyword = |text: &str| ERROR_KEYWORDS.iter().any(|keyword| text.contains(keyword));
     let lower = clean.to_ascii_lowercase();
-    lower.contains("error")
-        || lower.contains("failed")
-        || lower.contains("uncaught")
-        || lower.contains("exception")
-        || lower.contains("panic")
-        || lower.contains("eaddrinuse")
-        || lower.contains("fatal")
+    if !has_keyword(&lower) {
+        return false;
+    }
+
+    let words = log_words(&lower);
+    words.iter().enumerate().any(|(index, word)| {
+        if word.contains(['/', '\\']) || !has_keyword(word) {
+            return false;
+        }
+        let previous = index.checked_sub(1).map(|at| words[at]);
+        let zero_before = matches!(
+            *word,
+            "error" | "errors" | "failed" | "exception" | "exceptions"
+        ) && matches!(previous, Some("0" | "no" | "zero"));
+        let zero_after = matches!(*word, "errors" | "failed" | "exceptions")
+            && matches!(words.get(index + 1), Some(&(":" | "=")))
+            && words.get(index + 2) == Some(&"0");
+        !zero_before && !zero_after
+    })
+}
+
+/// Lance la commande telle que l'utilisateur l'a saisie. `arg` échapperait ses guillemets, que cmd.exe
+/// ne sait pas relire ; avec `/S`, cmd retire seulement la paire extérieure ajoutée ici.
+fn shell_command(command: &str) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("cmd.exe");
+    cmd.args(["/S", "/C"]).raw_arg(format!("\"{command}\""));
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
 }
 
 fn push_log_entry(
@@ -234,10 +291,8 @@ impl ProcessManager {
             return Err("Ce serveur est déjà en cours d'exécution.".to_string());
         }
 
-        let mut cmd = tokio::process::Command::new("cmd.exe");
-        cmd.arg("/C").arg(&command);
+        let mut cmd = shell_command(&command);
         cmd.current_dir(&cwd);
-        cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
 
@@ -551,6 +606,40 @@ mod tests {
         assert!(remove_owned_process(&mut running, "server", 222));
         assert!(running.is_empty());
         assert!(!remove_owned_process(&mut running, "server", 222));
+    }
+
+    #[test]
+    fn commands_keep_their_quotes_and_operators() {
+        let dir = tempfile::Builder::new()
+            .prefix("sprint avec espaces ")
+            .tempdir()
+            .unwrap();
+        let script = dir.path().join("mon outil.cmd");
+        std::fs::write(&script, "@echo recu %1 %2\r\n").unwrap();
+        let script = script.display();
+
+        for (command, expected) in [
+            (format!("\"{script}\" --port 3000"), "recu --port 3000"),
+            (format!("\"{script}\" \"deux mots\" fin"), "recu \"deux mots\" fin"),
+            ("echo un&& echo deux".to_string(), "un\r\ndeux"),
+            ("echo simple".to_string(), "simple"),
+        ] {
+            let output = tauri::async_runtime::block_on(shell_command(&command).output()).unwrap();
+            assert!(output.status.success(), "{command}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected, "{command}");
+        }
+    }
+
+    #[test]
+    fn error_detection_matches_the_shared_cases() {
+        let cases: HashMap<String, Vec<String>> =
+            serde_json::from_str(include_str!("../../scripts/fixtures/log-severity.json")).unwrap();
+        for line in &cases["errors"] {
+            assert!(is_error_text(line), "{line}");
+        }
+        for line in &cases["others"] {
+            assert!(!is_error_text(line), "{line}");
+        }
     }
 
     #[test]

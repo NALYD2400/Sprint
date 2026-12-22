@@ -17,7 +17,7 @@
     "test:workspace": "node scripts/verify-workspace-ux.cjs",
     "test:performance": "node scripts/verify-performance.cjs",
     "test:mcp": "node --test mcp/server.test.mjs",
-    "test:unit": "node --test mcp/server.test.mjs scripts/test-log-formatting.mjs scripts/test-preview-tabs.mjs"
+    "test:unit": "node --test mcp/server.test.mjs scripts/test-log-formatting.mjs scripts/test-log-severity.mjs scripts/test-preview-tabs.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.1",

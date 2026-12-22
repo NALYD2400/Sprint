@@ -29,6 +29,50 @@ pub struct SystemMetricsPayload {
 }
 
 const RESTART_COOLDOWN: Duration = Duration::from_secs(30);
+const RESTART_WINDOW: Duration = Duration::from_secs(10 * 60);
+const MAX_RESTARTS: usize = 3;
+
+#[derive(Debug, PartialEq)]
+enum GuardAction {
+    None,
+    Restart,
+    Pause,
+}
+
+/// Relances d'un serveur par l'Auto-Guard RAM. Après `MAX_RESTARTS` relances dans la fenêtre, il se met
+/// en pause : relancer ne règle rien si le serveur a simplement besoin de plus de mémoire.
+#[derive(Default)]
+struct GuardState {
+    restarts: Vec<Instant>,
+    paused: bool,
+}
+
+impl GuardState {
+    fn next_action(&mut self, over_limit: bool, now: Instant) -> GuardAction {
+        if !over_limit {
+            self.paused = false;
+            return GuardAction::None;
+        }
+        if self.paused {
+            return GuardAction::None;
+        }
+        self.restarts
+            .retain(|at| now.duration_since(*at) < RESTART_WINDOW);
+        let cooling_down = self
+            .restarts
+            .last()
+            .is_some_and(|at| now.duration_since(*at) < RESTART_COOLDOWN);
+        if cooling_down {
+            return GuardAction::None;
+        }
+        if self.restarts.len() >= MAX_RESTARTS {
+            self.paused = true;
+            return GuardAction::Pause;
+        }
+        self.restarts.push(now);
+        GuardAction::Restart
+    }
+}
 
 fn collect_metrics(
     system: &mut System,
@@ -106,8 +150,7 @@ struct GuardRestart {
 pub fn start_metrics_poller(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let sys = Arc::new(Mutex::new(System::new()));
-        let last_restart: Arc<Mutex<HashMap<String, Instant>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let mut guards: HashMap<String, GuardState> = HashMap::new();
         let mut cached_projects: (Option<SystemTime>, Vec<ProjectConfig>) = (None, Vec::new());
 
         loop {
@@ -131,7 +174,7 @@ pub fn start_metrics_poller(app: AppHandle) {
             };
 
             // Auto-Guard RAM : redémarre un serveur qui dépasse sa limite
-            // configurée, avec un cooldown anti crash-loop.
+            // configurée, au plus MAX_RESTARTS fois par RESTART_WINDOW.
             if !active_pids.is_empty() {
                 let modified = std::fs::metadata(get_projects_file())
                     .ok()
@@ -139,23 +182,25 @@ pub fn start_metrics_poller(app: AppHandle) {
                 if cached_projects.0.is_none() || modified != cached_projects.0 {
                     cached_projects = (modified, load_projects());
                 }
-                let mut restarts = last_restart.lock();
                 for prj in &cached_projects.1 {
                     for srv in &prj.servers {
                         if let Some(limit) = srv.ram_limit {
                             if let Some(m) = metrics.server_metrics.get(&srv.id) {
-                                if m.ram_mb > limit as f64 {
-                                    let now = Instant::now();
-                                    let cooldown_ok = restarts.get(&srv.id).is_none_or(|t| {
-                                        now.duration_since(*t) >= RESTART_COOLDOWN
-                                    });
-                                    if cooldown_ok {
-                                        restarts.insert(srv.id.clone(), now);
-                                        to_restart.push(GuardRestart {
-                                            server_id: srv.id.clone(),
-                                            ram_mb: m.ram_mb,
-                                            limit_mb: limit,
-                                        });
+                                let event = GuardRestart {
+                                    server_id: srv.id.clone(),
+                                    ram_mb: m.ram_mb,
+                                    limit_mb: limit,
+                                };
+                                let over_limit = m.ram_mb > limit as f64;
+                                match guards
+                                    .entry(srv.id.clone())
+                                    .or_default()
+                                    .next_action(over_limit, Instant::now())
+                                {
+                                    GuardAction::None => {}
+                                    GuardAction::Restart => to_restart.push(event),
+                                    GuardAction::Pause => {
+                                        let _ = app.emit("server-guard-paused", event);
                                     }
                                 }
                             }
@@ -248,6 +293,22 @@ mod tests {
         let tree = HashMap::from([(1, vec![2, 3]), (2, vec![4]), (4, vec![1]), (9, vec![10])]);
         assert_eq!(descendant_pids(&tree, 1), HashSet::from([1, 2, 3, 4]));
         assert_eq!(descendant_pids(&tree, 8), HashSet::from([8]));
+    }
+
+    #[test]
+    fn ram_guard_stops_after_three_restarts_until_memory_recovers() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut guard = GuardState::default();
+        assert_eq!(guard.next_action(true, at(0)), GuardAction::Restart);
+        assert_eq!(guard.next_action(true, at(10)), GuardAction::None);
+        assert_eq!(guard.next_action(true, at(30)), GuardAction::Restart);
+        assert_eq!(guard.next_action(true, at(60)), GuardAction::Restart);
+        assert_eq!(guard.next_action(true, at(90)), GuardAction::Pause);
+        assert_eq!(guard.next_action(true, at(92)), GuardAction::None);
+        assert_eq!(guard.next_action(true, at(3600)), GuardAction::None);
+        assert_eq!(guard.next_action(false, at(3602)), GuardAction::None);
+        assert_eq!(guard.next_action(true, at(3604)), GuardAction::Restart);
     }
 
     #[test]

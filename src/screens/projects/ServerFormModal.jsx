@@ -39,7 +39,7 @@ export default function ServerFormModal({
     isEdit && server ? (server.port ? String(server.port) : '') : '3000',
   );
   const [ramLimit, setRamLimit] = useState(() =>
-    isEdit && server ? (server.ramLimit ? String(server.ramLimit) : '') : '500',
+    isEdit && server ? (server.ramLimit ? String(server.ramLimit) : '') : '',
   );
   const [error, setError] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -66,7 +66,7 @@ export default function ServerFormModal({
       setName(`Serveur ${((project && project.servers) || []).length + 1}`);
       setCommand('npm run dev');
       setPort('3000');
-      setRamLimit('500');
+      setRamLimit('');
     }
   }, [isOpen, isEdit, server, project]);
 
@@ -226,11 +226,11 @@ export default function ServerFormModal({
                 min="0"
                 value={ramLimit}
                 onChange={(e) => setRamLimit(e.target.value)}
-                placeholder="500"
+                placeholder="Aucune limite"
                 className={`${field} font-mono`}
               />
               <p className="text-[12px] text-[var(--text-mid)] mt-1.5 leading-relaxed">
-                Si le serveur dépasse cette limite, Sprint le relance automatiquement. Laissez vide pour désactiver.
+                Si le serveur dépasse cette limite, Sprint le relance, 3 fois au maximum en 10 minutes. Laissez vide pour ne fixer aucune limite.
               </p>
             </div>
           )}

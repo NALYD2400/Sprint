@@ -49,7 +49,7 @@ assert.equal(first.created, true);
 assert.equal(first.project.servers.length, 1);
 assert.equal(first.project.servers[0].command, 'npm run tauri dev');
 assert.equal(first.project.servers[0].port, 5173);
-assert.equal(first.project.servers[0].ramLimit, 500);
+assert.equal(first.project.servers[0].ramLimit, null, 'no memory limit unless requested');
 
 const again = connectProject({ root: project });
 assert.equal(again.created, false);
@@ -63,6 +63,7 @@ assert.equal(renamed.project.name, 'Démo');
 const addedServer = addServerOffline({ projectId: first.project.id, name: 'API', command: 'npm run api', port: 4000 });
 assert.equal(addedServer.ok, true);
 assert.equal(addedServer.server.port, 4000);
+assert.equal(addedServer.server.ramLimit, null);
 assert.equal(listProjects().projects[0].servers.length, 2);
 
 const firstServerId = first.project.servers[0].id;
@@ -80,8 +81,26 @@ assert.deepEqual(envAudit.audit.missingFromEnv, ['MISSING_SECRET']);
 assert.deepEqual(envAudit.audit.files[0].emptyKeys, ['EMPTY_VAR']);
 assert.deepEqual(envAudit.audit.files[0].duplicateKeys, ['API_KEY']);
 
-// 3. Parallel lock safety
+// 3. Read-only mode also applies offline
 const file = path.join(config, 'projects.json');
+const settings = path.join(config, 'settings.json');
+const catalog = readFileSync(file, 'utf8');
+for (const contents of ['{"mcp_allow_control":false}', '{ pas du json']) {
+  writeFileSync(settings, contents);
+  for (const result of [
+    connectProject({ root: project, command: 'npm run autre' }),
+    addServerOffline({ projectId: first.project.id, name: 'Worker', command: 'npm run worker' }),
+    updateServerOffline({ serverId: firstServerId, command: 'npm run autre' }),
+    disconnectOffline({ projectId: first.project.id }),
+  ]) assert.equal(result.code, 'CONTROL_DISABLED');
+  assert.equal(readFileSync(file, 'utf8'), catalog, 'read-only mode leaves the catalogue untouched');
+  assert.equal(listProjects().ok, true, 'reading stays available');
+}
+writeFileSync(settings, '{"mcp_allow_control":true}');
+assert.equal(updateServerOffline({ serverId: firstServerId, port: 5174 }).ok, true);
+rmSync(settings);
+
+// 4. Parallel lock safety
 const inParallel = Array.from({ length: 4 }, (_, index) => {
   const folder = path.join(root, 'desktop-' + index);
   mkdirSync(folder);
@@ -102,12 +121,12 @@ for (const { stdout } of await Promise.all(inParallel)) {
 assert.equal(listProjects().projects.length, 5);
 assert.equal(existsSync(`${file}.lock`), false);
 
-// 4. Offline disconnect
+// 5. Offline disconnect
 const removed = disconnectOffline({ projectId: listProjects().projects[4].id });
 assert.equal(removed.ok, true);
 assert.equal(listProjects().projects.length, 4);
 
-// 5. Refuse corrupted JSON without overwriting
+// 6. Refuse corrupted JSON without overwriting
 writeFileSync(file, '{ pas du json');
 const before = readFileSync(file, 'utf8');
 const refused = connectProject({ root: project });
@@ -150,7 +169,7 @@ async function runMcpSession(envOverrides, requests) {
   return messages;
 }
 
-// 6. Stdio MCP v2 — Offline mode (tools, resources, prompts, SPRINT_NOT_RUNNING)
+// 7. Stdio MCP v2 — Offline mode (tools, resources, prompts, SPRINT_NOT_RUNNING)
 const offlineConfig = path.join(root, 'config-offline');
 mkdirSync(offlineConfig, { recursive: true });
 const offlineReplies = await runMcpSession({ SPRINT_CONFIG_DIR: offlineConfig }, [
@@ -179,7 +198,7 @@ assert.equal(JSON.parse(offlineReplies[6].result.content[0].text).code, 'SPRINT_
 assert.equal(JSON.parse(offlineReplies[7].result.content[0].text).mode, 'offline');
 assert.match(offlineReplies[8].result.messages[0].content.text, /sprint_logs/);
 
-// 7. Stdio MCP v2 — Live bridge mode with Bearer auth verification
+// 8. Stdio MCP v2 — Live bridge mode with Bearer auth verification
 const liveConfig = path.join(root, 'config-live');
 mkdirSync(liveConfig, { recursive: true });
 const bridgeToken = 'test-bearer-token-abcdef123456';
