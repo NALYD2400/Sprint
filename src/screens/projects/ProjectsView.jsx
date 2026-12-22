@@ -10,6 +10,7 @@ import {
   FileText,
   Trash2,
   Plus,
+  ScrollText,
   Terminal,
   Edit3,
   ChevronDown,
@@ -645,10 +646,10 @@ export default function ProjectsView({
                               </IconBtn>
                             )}
                             <IconBtn title="Logs" onClick={() => onOpenTerminal(srv.id, srv.name)}>
-                              <Terminal className="w-3.5 h-3.5" />
+                              <ScrollText className="w-3.5 h-3.5" />
                             </IconBtn>
 
-                            <ServerControls project={project} server={srv} compact />
+                            <ServerControls project={project} server={srv} />
 
                             <div className="relative" data-dropdown-container>
                               <button

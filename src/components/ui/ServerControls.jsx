@@ -3,7 +3,7 @@ import { Play, Square, RotateCw, Loader2 } from 'lucide-react';
 import useServerOperations from '../../hooks/useServerOperations';
 import { performServerAction } from '../../lib/serverActions';
 
-export default function ServerControls({ project, server, compact = false, nameInLabel = false }) {
+export default function ServerControls({ project, server, nameInLabel = false }) {
   const getOperation = useServerOperations();
   const operation = getOperation(server.id);
   const running = server.state === 'running';
@@ -19,8 +19,7 @@ export default function ServerControls({ project, server, compact = false, nameI
         <RotateCw size={14} />
       </button>}
       <button
-        className={compact ? 'server-action-button ' + (running ? 'stop' : 'start')
-          : 'icon-button ' + (running ? 'text-rose-300' : 'text-emerald-300')}
+        className={'server-action-button ' + (running ? 'stop' : 'start')}
         disabled={busy} title={label} aria-label={nameInLabel ? label + ' ' + server.name : label}
         onClick={() => performServerAction(running ? 'stop' : 'start', project, server)}>
         {operation ? <Loader2 size={14} className="animate-spin" />

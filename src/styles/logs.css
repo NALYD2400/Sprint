@@ -335,20 +335,6 @@ main#main-content[data-view='terminal'] {
   background: rgba(244, 63, 94, 0.14);
   color: var(--color-rose-300);
 }
-.workspace-quick-arrow {
-  margin-left: auto;
-  color: var(--text-lo);
-  opacity: 0;
-  transform: translateX(-3px);
-  flex: none;
-  transition: opacity 0.14s ease, transform 0.14s ease, color 0.14s ease;
-}
-.workspace-launcher-row:hover .workspace-quick-arrow,
-.workspace-launcher-row:focus-within .workspace-quick-arrow {
-  opacity: 1;
-  transform: translateX(0);
-  color: var(--accent-readable);
-}
 .workspace-launcher-start {
   flex: none;
   margin-right: 6px;
@@ -986,6 +972,10 @@ body.is-resizing-terminal * {
   }
 }
 @container (max-width: 600px) {
+  .terminal-pane-project,
+  .terminal-pane-sep {
+    display: none;
+  }
   .terminal-panel .log-next-error > span:not(.log-error-count) {
     display: none;
   }
@@ -1008,12 +998,31 @@ body.is-resizing-terminal * {
   }
 }
 @container (max-width: 380px) {
+  .terminal-pane-port,
+  .terminal-pane-grip {
+    display: none;
+  }
+  .terminal-panel-head {
+    gap: 3px;
+  }
   .terminal-pane-action > span {
     display: none;
   }
   .terminal-pane-action {
     width: 28px;
     padding: 0;
+  }
+}
+/* Très étroit : le nom du serveur passe sur sa propre ligne, au-dessus des boutons. */
+@container (max-width: 300px) {
+  .terminal-panel-head {
+    flex-wrap: wrap;
+  }
+  .terminal-pane-drag-zone {
+    flex-basis: 100%;
+  }
+  .terminal-pane-port {
+    display: inline;
   }
 }
 

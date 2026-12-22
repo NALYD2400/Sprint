@@ -44,7 +44,14 @@ export default function SplitPanelHeader({
         <span className="terminal-pane-badge" aria-hidden="true">
           {paneNumber}
         </span>
-        <span className="terminal-pane-title">
+        <span
+          className="terminal-pane-title"
+          title={
+            server
+              ? `${server.projectName ? `${server.projectName} / ` : ''}${server.name}${server.port > 0 ? ` :${server.port}` : ''}`
+              : undefined
+          }
+        >
           {server ? (
             <>
               <span className="terminal-pane-project">{server.projectName}</span>
