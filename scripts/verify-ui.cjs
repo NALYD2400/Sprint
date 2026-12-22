@@ -75,6 +75,12 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
       if (!condition) throw new Error(label);
       results.push(label);
     };
+    // The sidebar tree renders its children in an effect, so wait for the expected count.
+    const checkCount = async (locator, expected, label) => {
+      const deadline = Date.now() + 5000;
+      while ((await locator.count()) !== expected && Date.now() < deadline) await page.waitForTimeout(25);
+      check((await locator.count()) === expected, label);
+    };
     const cmds = () => page.evaluate(() => window.__commands);
     const setTheme = (theme) => page.evaluate(async (theme) => {
       const { loadPrefs, applyPrefs } = await import('/src/lib/prefs.js');
@@ -315,10 +321,7 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
       'collapsed sidebar exposes header open button on Logs',
     );
     await page.getByRole('button', { name: 'Agrandir le menu', exact: true }).click();
-    check(
-      (await page.locator('.sidebar-log-item').count()) === 2,
-      'sidebar lists running log consoles under Logs',
-    );
+    await checkCount(page.locator('.sidebar-log-item'), 2, 'sidebar lists running log consoles under Logs');
     check((await page.locator('.logs-servers').count()) === 0, 'redundant tab strip removed');
     check(
       (await page.locator('.logs-active-server').getAttribute('data-server-id')) === 'server2',
@@ -329,25 +332,13 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     await picker.waitFor({ state: 'visible' });
     await picker.getByRole('button', { name: /Serveur arrêté/ }).click();
     await page.locator('.logs-active-server[data-server-id="server3"]').waitFor();
-    check(
-      (await page.locator('.sidebar-log-item').count()) === 3,
-      'plus menu opens a stopped console in sidebar under Logs',
-    );
+    await checkCount(page.locator('.sidebar-log-item'), 3, 'plus menu opens a stopped console in sidebar under Logs');
     await page.locator('.sidebar-log-item[data-server-id="server3"] .sidebar-log-close').click();
-    check(
-      (await page.locator('.sidebar-log-item').count()) === 2,
-      'close button removes log tab from sidebar',
-    );
+    await checkCount(page.locator('.sidebar-log-item'), 2, 'close button removes log tab from sidebar');
     await page.getByRole('button', { name: 'Replier Logs', exact: true }).click();
-    check(
-      (await page.locator('.sidebar-log-item').count()) === 0,
-      'sidebar tree toggle folds Logs children cleanly',
-    );
+    await checkCount(page.locator('.sidebar-log-item'), 0, 'sidebar tree toggle folds Logs children cleanly');
     await page.getByRole('button', { name: 'Déplier Logs', exact: true }).click();
-    check(
-      (await page.locator('.sidebar-log-item').count()) === 2,
-      'sidebar tree toggle expands Logs children cleanly',
-    );
+    await checkCount(page.locator('.sidebar-log-item'), 2, 'sidebar tree toggle expands Logs children cleanly');
     await page.locator('.sidebar-log-item[data-server-id="server1"] .sidebar-log-select').click();
     await page.locator('.logs-active-server[data-server-id="server1"]').waitFor();
     await emit('server-status-changed', {
@@ -622,13 +613,13 @@ const { verifyMcpConnect } = require('./verify-mcp-connect.cjs');
     await page.waitForTimeout(100);
     check((await cmds()).filter((command) => command.cmd === 'start_server_cmd').length === startsBefore + 1,
       'preview double click launches only once');
-    check(await page.locator('.preview-server-action').isDisabled(),
+    check(await page.locator('.preview-server-action').evaluateAll((buttons) => buttons.length > 0 && buttons.every((button) => button.disabled)),
       'preview selection is stable while server starts');
     await page.evaluate(() => { window.__portOnline = true; document.dispatchEvent(new Event('visibilitychange')); });
     await page.locator('.preview-stage iframe').waitFor();
     check(await page.getByRole('button', { name: 'Tester sur téléphone' }).isEnabled(),
       'preview recovers automatically after a successful launch');
-    const stopPreview = page.locator('.preview-server-action');
+    const stopPreview = page.locator('.preview-server-action.is-stop');
     await page.evaluate(() => (window.__failStop = true));
     await stopPreview.click();
     await page.waitForTimeout(100);
