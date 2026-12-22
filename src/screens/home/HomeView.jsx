@@ -344,9 +344,6 @@ export default function HomeView({
                 </span>
                 <div className="server-overview-info">
                   <p className="server-overview-name">
-                    {isFav && (
-                      <Pin size={13} className="favorite-marker" aria-label="Projet favori" />
-                    )}
                     <span className="truncate">{server.project.name}</span>
                     <span className="server-overview-detail">{server.name}</span>
                   </p>

@@ -177,14 +177,19 @@ export default function WorkspaceServerLauncher({
                                 {statusDetail}
                               </span>
                             )}
-                            <ArrowRight
-                              size={13}
-                              className="workspace-quick-arrow"
-                              aria-hidden="true"
-                            />
                           </button>
 
-                          {!live && (
+                          {live ? (
+                            <button
+                              type="button"
+                              className="quiet-button workspace-launcher-start"
+                              aria-label={`Ouvrir ${item.name}`}
+                              onClick={() => onSelectServer?.(item.id)}
+                            >
+                              <span>Ouvrir</span>
+                              <ArrowRight size={12} aria-hidden="true" />
+                            </button>
+                          ) : (
                             <button
                               type="button"
                               className="quiet-button workspace-launcher-start"

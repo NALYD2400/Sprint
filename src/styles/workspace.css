@@ -722,9 +722,9 @@ body.is-reordering-projects * {
 }
 .sidebar-tree-close {
   flex: none;
-  width: 22px;
-  height: 22px;
-  margin-right: 3px;
+  width: 28px;
+  height: 28px;
+  margin-right: 2px;
   display: grid;
   place-items: center;
   border-radius: 5px;
@@ -1051,11 +1051,14 @@ main#main-content[data-view='settings'] {
 }
 
 @container workspace (max-width: 860px) {
-  .dashboard-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+  .dashboard-stats { gap:12px; padding:4px 0 12px; }
+  .dashboard-stat { gap:8px; }
+  .dashboard-stat-detail { display:none; }
   .project-meta { display:none; }
   .projects-toolbar-end { width:100%; justify-content:space-between; }
 }
 @container workspace (max-width: 620px) {
+  .dashboard-stat-icon { display:none; }
   .dashboard-charts { grid-template-columns:minmax(0,1fr); }
   .dashboard-server-toolbar .workspace-search { width:100%; }
   .dashboard-server-toolbar .workspace-search input { flex:1; width:0; }

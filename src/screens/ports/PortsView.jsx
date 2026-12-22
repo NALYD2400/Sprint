@@ -15,7 +15,7 @@ import {
   Shield,
   Braces,
   Globe,
-  Terminal,
+  ScrollText,
   RotateCw,
   Square,
   AlertTriangle,
@@ -563,7 +563,7 @@ export default function PortsView({
                   title="Voir les logs"
                   onClick={() => onOpenTerminal(match.id, match.serverName)}
                 >
-                  <Terminal size={15} />
+                  <ScrollText size={15} />
                 </button>
               )}
               {isManagedRunning && (
@@ -584,7 +584,7 @@ export default function PortsView({
                   </button>
                   <button
                     type="button"
-                    className="icon-button port-kill-btn"
+                    className="server-action-button stop"
                     disabled={Boolean(pendingOp)}
                     aria-label={`Arrêter ${match.serverName}`}
                     title="Arrêter le serveur"
@@ -652,7 +652,7 @@ export default function PortsView({
   };
 
   const filters = [
-    { id: 'dev', label: 'Développement', count: counts.dev },
+    { id: 'dev', label: 'Tous', count: counts.dev },
     { id: 'projects', label: 'Mes projets', count: counts.projects },
     { id: 'applications', label: 'Applications', count: counts.applications },
   ];
@@ -751,7 +751,7 @@ export default function PortsView({
               <p className="text-[var(--text-hi)] mt-2">Aucun port trouvé</p>
               <p className="text-xs mt-2">
                 {search || filterType !== 'dev'
-                  ? 'Essayez une autre recherche ou revenez à la vue Développement.'
+                  ? 'Essayez une autre recherche ou revenez à l’onglet Tous.'
                   : counts.windows > 0
                     ? `${counts.windows} ports système Windows masqués.`
                     : 'Les connexions locales apparaîtront ici.'}

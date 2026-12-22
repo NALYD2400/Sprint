@@ -66,7 +66,7 @@ const { entry, projects } = require('./fixtures/ui.cjs');
     const ids = await rows.evaluateAll((items) => items.map((item) => item.dataset.serverId));
     assert.ok(ids.indexOf('favorite-stopped') < ids.indexOf('server3'), 'favorites lead within the same status');
     assert.ok(ids.indexOf('server1') < ids.indexOf('favorite-stopped'), 'active servers retain priority');
-    assert.equal(await page.locator('.favorite-marker').count(), 3);
+    assert.equal(await page.locator('.dashboard-pin-btn.is-pinned').count(), 3);
     await page.evaluate(async () => { await window.__emit('server-status-changed', { server_id: 'crashed', state: 'running' }); });
     await filters.getByRole('button', { name: /^Erreurs/ }).click();
     await page.getByText('Aucun serveur en erreur.', { exact: true }).waitFor();
