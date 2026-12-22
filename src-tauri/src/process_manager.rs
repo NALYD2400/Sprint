@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::io::BufReader;
 use tokio::process::Child;
 
+use crate::server_job::ServerJob;
 use crate::CREATE_NO_WINDOW;
 
 const MAX_BUFFERED_LINES_PER_SERVER: usize = 1000;
@@ -67,6 +68,8 @@ pub struct ProcessManager {
     logs: Arc<Mutex<HashMap<String, VecDeque<BufferedLogLine>>>>,
     runtime: Arc<Mutex<HashMap<String, ServerRuntimeState>>>,
     next_seq: Arc<AtomicU64>,
+    /// `None` si Windows a refusé de créer le groupe : les serveurs marchent alors sans ce filet.
+    job: Option<ServerJob>,
 }
 
 fn now_ms() -> u64 {
@@ -274,6 +277,9 @@ impl ProcessManager {
             logs: Arc::new(Mutex::new(HashMap::new())),
             runtime: Arc::new(Mutex::new(HashMap::new())),
             next_seq: Arc::new(AtomicU64::new(0)),
+            job: ServerJob::new()
+                .inspect_err(|e| eprintln!("[Sprint] Groupe de serveurs indisponible : {e}"))
+                .ok(),
         }
     }
 
@@ -303,6 +309,13 @@ impl ProcessManager {
         let mut child: Child = cmd
             .spawn()
             .map_err(|e| format!("Impossible de lancer le processus: {}", e))?;
+
+        // Juste après le lancement, avant que cmd.exe ait le temps de créer ses sous-processus.
+        if let (Some(job), Some(handle)) = (&self.job, child.raw_handle()) {
+            if let Err(e) = job.adopt(handle) {
+                eprintln!("[Sprint] Serveur {server_id} hors du groupe : {e}");
+            }
+        }
 
         let pid = child.id().ok_or("Impossible d'obtenir le PID")?;
         processes.insert(server_id.clone(), pid);
@@ -498,6 +511,11 @@ impl ProcessManager {
                 .args(["/F", "/T", "/PID", &pid.to_string()])
                 .creation_flags(CREATE_NO_WINDOW);
             let _ = kill_cmd.output();
+        }
+        if let Some(job) = &self.job {
+            if let Err(e) = job.release() {
+                eprintln!("[Sprint] Groupe de serveurs non libéré : {e}");
+            }
         }
     }
 

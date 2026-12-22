@@ -7,6 +7,7 @@ mod project_icons;
 mod project_lock;
 mod project_scanner;
 mod pty_manager;
+mod server_job;
 mod shortcut;
 mod system;
 mod system_metrics;
