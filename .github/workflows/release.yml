@@ -53,13 +53,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Pre-release checks
-        run: |
-          npm run lint
-          npm run test:unit
-          npm run build
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path src-tauri/Cargo.toml --lib
+      # One command per step: PowerShell only reports the exit code of the last one.
+      - name: Lint frontend
+        run: npm run lint
+
+      - name: Run Node & MCP unit tests
+        run: npm run test:unit
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Cargo clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Cargo unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
       - name: Build Windows installer (NSIS)
         run: npm run tauri build
