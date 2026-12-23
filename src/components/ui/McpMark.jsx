@@ -1,12 +1,11 @@
 import React from 'react';
-import SprintBotSvg from './SprintBotSvg';
+import SprintMascot from './SprintMascot';
 
 /** Marque Sprint vivante utilisée pour le bouton MCP et sa fenêtre de connexion. */
 export default function McpMark({
   large = false,
   size = undefined,
   state = 'idle',
-  color = 'sprint',
   interactive = false,
 }) {
   const iconSize = size ?? (large ? 44 : 22);
@@ -20,9 +19,8 @@ export default function McpMark({
         justifyContent: 'center',
       }}
     >
-      <SprintBotSvg
+      <SprintMascot
         state={state}
-        color={color}
         interactive={interactive}
         size={iconSize}
         ariaLabel="Statut MCP Sprint"

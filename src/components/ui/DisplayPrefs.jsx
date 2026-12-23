@@ -2,7 +2,7 @@ import React from 'react';
 import { Type, Zap, Sun, Moon, Monitor } from 'lucide-react';
 import { TEXT_SIZES } from '../../lib/prefs';
 import ToggleSwitch from './ToggleSwitch';
-import SprintBotSvg from './SprintBotSvg';
+import SprintMascot from './SprintMascot';
 
 function Segmented({ label, value, options, onChange, renderOption }) {
   return (
@@ -127,7 +127,7 @@ export default function DisplayPrefs({ prefs, onChange }) {
 
       <div className="flex items-center justify-between gap-4 pt-2 border-t border-[var(--line)]">
         <div className="flex items-center gap-3 min-w-0">
-          <SprintBotSvg
+          <SprintMascot
             state={prefs.animatedMascot === false ? 'idle' : 'search'}
             size={36}
             interactive={false}

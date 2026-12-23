@@ -1,7 +1,7 @@
 import React from 'react';
 import { PageLogo } from '../layout/SprintNavIcon';
 import SprintLoader from './SprintLoader';
-import SprintBotSvg from './SprintBotSvg';
+import SprintMascot from './SprintMascot';
 
 export default function EmptyState({
   icon: Icon,
@@ -22,9 +22,8 @@ export default function EmptyState({
       {loading ? (
         <SprintLoader label={loadingLabel} />
       ) : showMascot ? (
-        <SprintBotSvg
+        <SprintMascot
           state={mascotState}
-          color={mascotState === 'error' ? 'coral' : 'sprint'}
           size={64}
           ariaLabel="Mascotte Sprint"
         />
