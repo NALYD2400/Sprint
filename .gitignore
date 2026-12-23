@@ -36,3 +36,6 @@ test-results/
 
 # Fichiers générés par Tauri (régénérés au build)
 src-tauri/gen/
+
+# Vidéos de présentation et leurs sources (trop lourdes pour Git)
+/promo/

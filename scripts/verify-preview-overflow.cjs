@@ -22,7 +22,12 @@ const { entry, projects } = require('./fixtures/ui.cjs');
       return route.continue();
     });
     await page.route('https://api.github.com/**', (route) => route.fulfill({ json: {} }));
-    await page.addInitScript(() => localStorage.setItem('sprint_ui_prefs', JSON.stringify({ theme: 'dark', reduceMotion: 'off', sidebarCollapsed: false })));
+    // Running servers no longer open a preview tab by themselves: restore them as tabs the user had opened.
+    const openIds = fixture.flatMap((project) => project.servers.map((item) => item.id));
+    await page.addInitScript((ids) => {
+      localStorage.setItem('sprint_ui_prefs', JSON.stringify({ theme: 'dark', reduceMotion: 'off', sidebarCollapsed: false }));
+      sessionStorage.setItem('sprint_preview_open_tabs', JSON.stringify(ids));
+    }, openIds);
     await page.goto(base);
     await page.getByRole('heading', { name: 'Tableau de bord', exact: true }).waitFor();
     await page.keyboard.press('Control+3');

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -186,6 +186,19 @@ const offlineReplies = await runMcpSession({ SPRINT_CONFIG_DIR: offlineConfig },
 ]);
 
 assert.equal(offlineReplies[0].result.serverInfo.name, 'sprint');
+
+// The installed app ships server.mjs without package.json: it must still announce the right version.
+const installedServer = path.join(root, 'installed', 'mcp', 'server.mjs');
+mkdirSync(path.dirname(installedServer), { recursive: true });
+copyFileSync(fileURLToPath(new URL('./server.mjs', import.meta.url)), installedServer);
+const installedRun = spawnSync(process.execPath, [installedServer], {
+  input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`,
+  env: { ...process.env, SPRINT_CONFIG_DIR: offlineConfig },
+  encoding: 'utf8',
+  timeout: 10000,
+});
+const appVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+assert.equal(JSON.parse(installedRun.stdout.split('\n')[0]).result.serverInfo.version, appVersion);
 assert.ok(offlineReplies[0].result.capabilities.resources);
 assert.ok(offlineReplies[0].result.capabilities.prompts);
 assert.equal(offlineReplies[1].result.tools.length, 15);
