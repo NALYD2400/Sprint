@@ -48,7 +48,10 @@ const { entry } = require('./fixtures/ui.cjs');
       for (const method of ['createLinearGradient', 'createRadialGradient', 'clearRect']) {
         const original = CanvasRenderingContext2D.prototype[method];
         CanvasRenderingContext2D.prototype[method] = function (...args) {
-          window.__paint[method === 'clearRect' ? 'frames' : 'gradients']++;
+          // Seul le fond animé a ce budget : la mascotte a son propre canvas.
+          if (this.canvas.classList?.contains('app-background-canvas')) {
+            window.__paint[method === 'clearRect' ? 'frames' : 'gradients']++;
+          }
           return original.apply(this, args);
         };
       }

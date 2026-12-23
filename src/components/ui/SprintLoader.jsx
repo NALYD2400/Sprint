@@ -1,5 +1,5 @@
 import React from 'react';
-import SprintBotSvg from './SprintBotSvg';
+import SprintMascot from './SprintMascot';
 
 /** Mascotte animée Sprint en mode working pour les états de chargement. */
 export default function SprintLoader({ label = 'Chargement', detail = null, compact = false, className = '' }) {
@@ -9,9 +9,8 @@ export default function SprintLoader({ label = 'Chargement', detail = null, comp
       role="status"
       aria-live="polite"
     >
-      <SprintBotSvg
+      <SprintMascot
         state="working"
-        color="sprint"
         interactive={false}
         size={compact ? 38 : 64}
       />

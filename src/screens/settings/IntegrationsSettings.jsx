@@ -170,7 +170,6 @@ export default function IntegrationsSettings({
               <McpMark
                 size={28}
                 state={lastTest?.ok === false ? 'error' : testingMcp || bridgeActive ? 'working' : 'idle'}
-                color={lastTest?.ok === false ? 'coral' : 'sprint'}
                 interactive
               />
               <span>Serveur MCP Sprint</span>

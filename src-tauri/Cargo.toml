@@ -1,6 +1,6 @@
 [package]
 name = "sprint"
-version = "0.6.3"
+version = "0.6.4"
 description = "Sprint Developer Supervisor & Process Manager"
 authors = ["Dylan"]
 edition = "2021"
