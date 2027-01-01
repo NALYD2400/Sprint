@@ -22,14 +22,15 @@ const PACKAGE_VERSION = (() => {
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
     if (typeof pkg?.version === 'string' && pkg.version) return pkg.version;
   } catch {}
-  return '0.6.4';
+  return '0.6.5';
 })();
 
+// Ce texte et les définitions d'outils sont chargés dans le contexte de l'IA : rester bref.
 const INSTRUCTIONS = [
-  'Sprint supervise vos serveurs locaux et stocke son catalogue dans %APPDATA%\\sprint\\projects.json.',
-  'Quand l’application desktop Sprint est ouverte, ce serveur MCP se connecte en direct au pont local 127.0.0.1 pour lire les logs, l’état temps réel, les ports et piloter les serveurs (sprint_start, sprint_stop, sprint_restart, sprint_logs, sprint_ports, sprint_kill_port, sprint_tunnel).',
-  'Quand Sprint est fermé, les outils catalogue (sprint_list, sprint_inspect, sprint_connect, sprint_update_server, sprint_disconnect, sprint_env_audit) fonctionnent hors ligne sur projects.json.',
-  'N’édite jamais projects.json toi-même et ne demande jamais de valeurs .env : sprint_env_audit n’expose que les noms de clés.',
+  'Sprint supervise les serveurs de dev locaux.',
+  'Pour obtenir un serverId : sprint_list avec query (nom ou dossier).',
+  'Logs, ports, tunnels et démarrage/arrêt exigent Sprint ouvert ; le catalogue marche aussi hors ligne.',
+  'N’édite jamais projects.json et ne demande jamais de valeurs .env.',
 ].join(' ');
 
 export function configDir() {
@@ -707,190 +708,69 @@ export function auditEnvOffline({ projectId, root } = {}) {
   };
 }
 
+const str = (description) => ({ type: 'string', ...(description && { description }) });
+const int = (description) => ({ type: 'integer', ...(description && { description }) });
+const tool = (name, description, properties = {}, required = []) => ({
+  name,
+  description,
+  inputSchema: { type: 'object', properties, ...(required.length && { required }) },
+});
+const RAM_LIMIT = { type: ['integer', 'null'], minimum: 1, description: 'Mo, null = aucune' };
+const WAIT_FOR_PORT = int('Attendre le port jusqu’à N ms (max 15000)');
+
 const tools = [
-  {
-    name: 'sprint_status',
-    description: 'Retourne l’état de Sprint (mode direct ou hors ligne, version, serveurs actifs, CPU/RAM, tunnels et autorisation de contrôle).',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  },
-  {
-    name: 'sprint_list',
-    description: 'Liste les projets et serveurs branchés dans Sprint (état en direct, PID, CPU/RAM, tunnel et clés .env sans aucune valeur).',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  },
-  {
-    name: 'sprint_inspect',
-    description: 'Analyse un dossier local (framework, commande, port, branche git) sans rien modifier.',
-    inputSchema: {
-      type: 'object',
-      properties: { root: { type: 'string', description: 'Chemin absolu du dossier du projet.' } },
-      required: ['root'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_connect',
-    description: 'Branche un dossier dans Sprint ou met à jour son premier serveur sans créer de doublon.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        root: { type: 'string', description: 'Chemin absolu du dossier du projet.' },
-        name: { type: 'string', description: 'Nom affiché. Par défaut, le nom du dossier.' },
-        command: { type: 'string', description: 'Commande explicite. Par défaut détectée dans le projet.' },
-        port: { type: 'integer', minimum: 0, maximum: 65535, description: 'Port explicite (0 = sans port). Par défaut détecté.' },
-        serverName: { type: 'string', description: 'Nom du serveur. Défaut : dev.' },
-      },
-      required: ['root'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_add_server',
-    description: 'Ajoute un serveur supplémentaire (ex. API, worker) à un projet déjà enregistré dans Sprint.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectId: { type: 'string', description: 'Identifiant du projet existant (ex. prj_...).' },
-        name: { type: 'string', description: 'Nom du serveur (ex. API, Frontend, Worker).' },
-        command: { type: 'string', description: 'Commande de lancement (ex. npm run api).' },
-        port: { type: 'integer', minimum: 0, maximum: 65535, description: 'Port TCP (0 = sans port).' },
-        ramLimit: { type: ['integer', 'null'], minimum: 1, description: 'Limite RAM en Mo (aucune limite par défaut).' },
-      },
-      required: ['projectId', 'name', 'command'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_update_server',
-    description: 'Modifie la configuration d’un serveur existant (nom, commande, port ou limite RAM en Mo).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        serverId: { type: 'string', description: 'Identifiant du serveur (ex. srv_...).' },
-        name: { type: 'string' },
-        command: { type: 'string' },
-        port: { type: 'integer', minimum: 0, maximum: 65535 },
-        ramLimit: { type: ['integer', 'null'], minimum: 1, description: 'Limite RAM en Mo ou null pour désactiver.' },
-      },
-      required: ['serverId'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_disconnect',
-    description: 'Retire un projet (projectId) ou un serveur (serverId) de Sprint (arrête d’abord les serveurs actifs si Sprint est ouvert).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectId: { type: 'string', description: 'Identifiant du projet à retirer.' },
-        serverId: { type: 'string', description: 'Identifiant du serveur à retirer.' },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_start',
-    description: 'Démarre un serveur déjà enregistré dans Sprint. Nécessite Sprint ouvert et le contrôle IA activé.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        serverId: { type: 'string', description: 'Identifiant du serveur à démarrer.' },
-        waitForPortMs: { type: 'integer', minimum: 0, maximum: 15000, description: 'Attend jusqu’à N ms que le port TCP réponde.' },
-      },
-      required: ['serverId'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_stop',
-    description: 'Arrête un serveur en cours d’exécution dans Sprint.',
-    inputSchema: {
-      type: 'object',
-      properties: { serverId: { type: 'string', description: 'Identifiant du serveur à arrêter.' } },
-      required: ['serverId'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_restart',
-    description: 'Redémarre proprement un serveur enregistré dans Sprint.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        serverId: { type: 'string', description: 'Identifiant du serveur à redémarrer.' },
-        waitForPortMs: { type: 'integer', minimum: 0, maximum: 15000, description: 'Attend jusqu’à N ms que le port TCP réponde.' },
-      },
-      required: ['serverId'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_logs',
-    description: 'Lit les dernières lignes de logs d’un serveur (y compris après un crash) avec filtres erreurs, flux et recherche.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        serverId: { type: 'string', description: 'Identifiant du serveur.' },
-        lines: { type: 'integer', minimum: 1, maximum: 500, description: 'Nombre de lignes (défaut 100, max 500).' },
-        stream: { type: 'string', enum: ['all', 'stdout', 'stderr'], description: 'Filtrer par flux.' },
-        onlyErrors: { type: 'boolean', description: 'Ne renvoyer que les lignes contenant une erreur.' },
-        search: { type: 'string', description: 'Filtre texte insensible à la casse.' },
-        sinceSeq: { type: 'integer', minimum: 0, description: 'Ne renvoyer que les lignes postérieures à ce numéro de séquence.' },
-        stripAnsi: { type: 'boolean', description: 'Nettoie les codes couleur ANSI (défaut true).' },
-      },
-      required: ['serverId'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_ports',
-    description: 'Liste les ports TCP actifs en écoute sur la machine et indique les projets Sprint correspondants.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        port: { type: 'integer', minimum: 1, maximum: 65535, description: 'Optionnel : filtrer sur un port précis.' },
-        includeSystem: { type: 'boolean', description: 'Inclure les processus système Windows protégés (défaut false).' },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_kill_port',
-    description: 'Libère un port TCP en arrêtant le processus associé (port + pid obligatoires ; refuse tout processus système protégé).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        port: { type: 'integer', minimum: 1, maximum: 65535 },
-        pid: { type: 'integer', minimum: 5 },
-      },
-      required: ['port', 'pid'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_env_audit',
-    description: 'Audite les clés des fichiers .env d’un projet (clés présentes, vides, doublons, manquantes vs .env.example) sans JAMAIS lire ni exposer de valeur secrète.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectId: { type: 'string', description: 'Identifiant d’un projet enregistré dans Sprint.' },
-        root: { type: 'string', description: 'Ou chemin absolu d’un dossier local.' },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'sprint_tunnel',
-    description: 'Liste, ouvre ou ferme un tunnel public HTTPS localtunnel pour un port local.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        action: { type: 'string', enum: ['list', 'start', 'stop'], description: 'Action à effectuer (défaut list).' },
-        port: { type: 'integer', minimum: 1, maximum: 65535, description: 'Port local (obligatoire pour start/stop).' },
-      },
-      additionalProperties: false,
-    },
-  },
+  tool('sprint_status', 'État de Sprint : serveurs actifs, CPU/RAM, tunnels, contrôle autorisé.'),
+  tool('sprint_list', 'Projets et serveurs (id, port, état). Avec query : détail complet (commande, dossier, CPU/RAM, dernier crash, clés env).', {
+    query: str('Nom, id ou dossier'),
+  }),
+  tool('sprint_inspect', 'Détecte framework, commande et port d’un dossier, sans rien modifier.', { root: str('Chemin absolu') }, ['root']),
+  tool('sprint_connect', 'Ajoute un dossier à Sprint, ou met à jour son premier serveur. Valeurs omises : détectées.', {
+    root: str('Chemin absolu'),
+    name: str(),
+    command: str(),
+    port: int('0 = sans port'),
+    serverName: str(),
+  }, ['root']),
+  tool('sprint_add_server', 'Ajoute un serveur à un projet existant.', {
+    projectId: str(),
+    name: str(),
+    command: str(),
+    port: int('0 = sans port'),
+    ramLimit: RAM_LIMIT,
+  }, ['projectId', 'name', 'command']),
+  tool('sprint_update_server', 'Modifie un serveur.', {
+    serverId: str(),
+    name: str(),
+    command: str(),
+    port: int(),
+    ramLimit: RAM_LIMIT,
+  }, ['serverId']),
+  tool('sprint_disconnect', 'Arrête puis retire de Sprint un projet ou un serveur.', { projectId: str(), serverId: str() }),
+  tool('sprint_start', 'Démarre un serveur.', { serverId: str(), waitForPortMs: WAIT_FOR_PORT }, ['serverId']),
+  tool('sprint_stop', 'Arrête un serveur.', { serverId: str() }, ['serverId']),
+  tool('sprint_restart', 'Redémarre un serveur.', { serverId: str(), waitForPortMs: WAIT_FOR_PORT }, ['serverId']),
+  tool('sprint_logs', 'Derniers logs d’un serveur, même après un crash. « ! » marque une erreur.', {
+    serverId: str(),
+    lines: int('Défaut 50, max 500 ; ≤ 5 = lignes entières'),
+    stream: { type: 'string', enum: ['all', 'stdout', 'stderr'] },
+    onlyErrors: { type: 'boolean' },
+    search: str(),
+    sinceSeq: int('nextSeq du dernier appel : seulement les nouvelles lignes'),
+    stripAnsi: { type: 'boolean' },
+  }, ['serverId']),
+  tool('sprint_ports', 'Ports TCP en écoute, avec pid et serveur Sprint lié. Avec port : détail du processus.', {
+    port: int(),
+    includeSystem: { type: 'boolean' },
+  }),
+  tool('sprint_kill_port', 'Tue le processus qui écoute sur un port.', { port: int(), pid: int() }, ['port', 'pid']),
+  tool('sprint_env_audit', 'Clés .env d’un projet : présentes, vides, en double, manquantes. Jamais les valeurs.', {
+    projectId: str(),
+    root: str('Ou chemin absolu'),
+  }),
+  tool('sprint_tunnel', 'Tunnel HTTPS public vers un port local.', {
+    action: { type: 'string', enum: ['list', 'start', 'stop'] },
+    port: int(),
+  }),
 ];
 
 const resources = [
@@ -1050,7 +930,7 @@ async function callTool(name, args = {}) {
     case 'sprint_logs': {
       if (!args.serverId) return { ok: false, error: 'serverId est obligatoire.' };
       const qs = new URLSearchParams();
-      if (args.lines != null) qs.set('lines', String(args.lines));
+      qs.set('lines', String(args.lines ?? DEFAULT_LOG_LINES));
       if (args.stream) qs.set('stream', String(args.stream));
       if (args.onlyErrors) qs.set('onlyErrors', 'true');
       if (args.search) qs.set('search', String(args.search));
@@ -1064,9 +944,10 @@ async function callTool(name, args = {}) {
       const live = await bridgeRequest('GET', '/v1/ports');
       if (!live.ok) return live;
       let list = Array.isArray(live.ports) ? live.ports : [];
-      if (!args.includeSystem) list = list.filter((entry) => !entry.protected);
       if (args.port != null) list = list.filter((entry) => entry.port === Number(args.port));
-      return { ok: true, mode: 'live', count: list.length, ports: list };
+      const found = list.length;
+      if (!args.includeSystem) list = list.filter((entry) => !entry.protected);
+      return { ok: true, mode: 'live', count: list.length, hiddenSystem: found - list.length, ports: list };
     }
 
     case 'sprint_kill_port': {
@@ -1109,30 +990,176 @@ async function callTool(name, args = {}) {
   }
 }
 
+const DEFAULT_LOG_LINES = 50;
+const MAX_LOG_LINE_CHARS = 600;
+const MAX_LOG_CHARS = 16000;
+
+/** Retire ce qui n'apprend rien : valeurs nulles, listes et objets vides. `false` et 0 restent. */
+function prune(value) {
+  if (Array.isArray(value)) return value.map(prune);
+  if (!value || typeof value !== 'object') {
+    return typeof value === 'number' ? Math.round(value * 10) / 10 : value;
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .map(([key, item]) => [key, prune(item)])
+      .filter(([, item]) => item != null && !(typeof item === 'object' && Object.keys(item).length === 0)),
+  );
+}
+
+function compactServer({ uptimeMs, ...server }) {
+  return { ...server, startedAt: null, uptimeS: uptimeMs == null ? null : Math.round(uptimeMs / 1000) };
+}
+
+function compactProject(project) {
+  return { ...project, color: null, servers: (project.servers || []).map(compactServer) };
+}
+
+const cleanPath = (value) => String(value || '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+
+function matchesQuery(project, query) {
+  const needle = cleanPath(query.trim());
+  const root = cleanPath(project.root);
+  return (
+    (root && `${needle}/`.startsWith(`${root}/`)) ||
+    [project.id, project.name, project.root, ...(project.servers || []).flatMap((server) => [server.id, server.name])]
+      .some((value) => cleanPath(value).includes(needle))
+  );
+}
+
+function formatList({ mode, projects = [] }, { query }) {
+  if (String(query || '').trim()) {
+    const found = projects.filter((project) => matchesQuery(project, String(query)));
+    if (!found.length) return `Aucun projet pour « ${query} » (${projects.length} dans Sprint).`;
+    return JSON.stringify(prune({ mode, projects: found.map(compactProject) }));
+  }
+  const lines = [`${mode}, ${projects.length} projets. Détail : query.`];
+  for (const project of projects) {
+    lines.push(`${project.name} [${project.id}]`);
+    for (const server of project.servers || []) {
+      const crashed = server.state !== 'running' && (server.lastExitError || server.lastExitCode);
+      lines.push([
+        `- ${server.name} [${server.id}]`,
+        server.port ? `:${server.port}` : '',
+        server.state === 'running' ? 'actif' : '',
+        crashed ? `crash (${server.lastExitCode ?? 'erreur'})` : '',
+        server.tunnelUrl || '',
+      ].filter(Boolean).join(' '));
+    }
+  }
+  return lines.join('\n');
+}
+
+function formatLogs({ running, nextSeq, truncated, lines = [] }, args) {
+  const full = args.lines != null && Number(args.lines) <= 5;
+  const groups = [];
+  for (const { text = '', isError } of lines) {
+    if (!text.trim()) continue;
+    const line = `${isError ? '! ' : ''}${text.trimEnd()}`;
+    const last = groups.at(-1);
+    if (last?.line === line) last.count += 1;
+    else groups.push({ line, count: 1 });
+  }
+  const kept = [];
+  let size = 0;
+  for (const { line, count } of groups.reverse()) {
+    const cut = !full && line.length > MAX_LOG_LINE_CHARS
+      ? `${line.slice(0, MAX_LOG_LINE_CHARS)}…[+${line.length - MAX_LOG_LINE_CHARS} car.]`
+      : line;
+    const shown = count > 1 ? `${cut} (×${count})` : cut;
+    if (!full && kept.length && size + shown.length > MAX_LOG_CHARS) break;
+    size += shown.length + 1;
+    kept.push(shown);
+  }
+  const older = truncated || kept.length < groups.length;
+  const header = `${running ? 'actif' : 'arrêté'}, nextSeq=${nextSeq}${older ? ', lignes plus anciennes omises' : ''}`;
+  return [header, ...(kept.length ? kept.reverse() : ['(aucune ligne)'])].join('\n');
+}
+
+function formatPorts({ ports = [], hiddenSystem = 0 }, args) {
+  const byProcess = new Map();
+  for (const entry of ports) {
+    const key = `${entry.port}/${entry.pid}`;
+    const known = byProcess.get(key);
+    if (known) known.addresses.add(entry.localAddress);
+    else byProcess.set(key, { ...entry, addresses: new Set([entry.localAddress]) });
+  }
+  const lines = [...byProcess.values()].map((entry) => {
+    const match = entry.sprintMatch;
+    return [
+      `${entry.port} ${entry.processName} pid=${entry.pid}`,
+      entry.protected ? 'protégé' : '',
+      match ? `→ ${match.projectName} / ${match.serverName} [${match.serverId}]` : '',
+      ...(args.port != null
+        ? [[...entry.addresses].filter(Boolean).join(', '), entry.cwd, entry.commandLine?.slice(0, 500)]
+        : []),
+    ].filter(Boolean).join(' ');
+  });
+  if (!lines.length) lines.push('Aucun port.');
+  if (hiddenSystem) lines.push(`${hiddenSystem} système masqué(s) (includeSystem).`);
+  return lines.join('\n');
+}
+
+function compactAudit({ projectName, audit }) {
+  return JSON.stringify({
+    projectName,
+    missingFromEnv: audit.missingFromEnv,
+    files: Object.fromEntries(audit.files.map((item) => [item.file, prune({
+      keys: item.keys.join(' '),
+      empty: item.emptyKeys,
+      duplicates: item.duplicateKeys,
+    })])),
+  });
+}
+
+/** Réponse d'un outil telle que l'IA la lit. Les ressources gardent les données complètes en JSON. */
+export function formatResult(name, result, args = {}) {
+  if (result.ok !== false) {
+    if (name === 'sprint_list') return formatList(result, args);
+    if (name === 'sprint_logs') return formatLogs(result, args);
+    if (name === 'sprint_ports') return formatPorts(result, args);
+    if (name === 'sprint_env_audit') return compactAudit(result);
+  }
+  const data = { ...result };
+  for (const key of ['ok', 'bridgeUnavailable', 'file', 'detected']) delete data[key];
+  if (name !== 'sprint_status' && data.mode === 'live') delete data.mode;
+  if (data.project) data.project = compactProject(data.project);
+  if (data.server) data.server = compactServer(data.server);
+  if (data.metrics) {
+    const { cpu_usage: cpuPct, ram_used_mb: ramUsedMb, ram_total_mb: ramTotalMb, managed_cpu_pct: sprintCpuPct, managed_ram_mb: sprintRamMb } = data.metrics;
+    data.metrics = { cpuPct, ramUsedMb, ramTotalMb, sprintCpuPct, sprintRamMb };
+  }
+  if (name === 'sprint_status') {
+    delete data.pid;
+    delete data.uptimeMs;
+  }
+  return JSON.stringify({ ok: result.ok !== false, ...prune(data) });
+}
+
 async function readResource(uri) {
   if (uri === 'sprint://status') {
     const data = await callTool('sprint_status', {});
-    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data) }] };
   }
   if (uri === 'sprint://projects') {
     const data = await callTool('sprint_list', {});
-    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data) }] };
   }
   if (uri === 'sprint://ports') {
     const data = await callTool('sprint_ports', { includeSystem: false });
-    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data) }] };
   }
   const logsMatch = /^sprint:\/\/servers\/([^/]+)\/logs$/.exec(uri);
   if (logsMatch) {
     const serverId = decodeURIComponent(logsMatch[1]);
     const data = await callTool('sprint_logs', { serverId, lines: 100 });
-    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data) }] };
   }
   const envMatch = /^sprint:\/\/projects\/([^/]+)\/env-keys$/.exec(uri);
   if (envMatch) {
     const projectId = decodeURIComponent(envMatch[1]);
     const data = await callTool('sprint_env_audit', { projectId });
-    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] };
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data) }] };
   }
   throw new Error(`Ressource inconnue : ${uri}`);
 }
@@ -1149,9 +1176,9 @@ function getPrompt(name, args = {}) {
             type: 'text',
             text: [
               `Diagnostique le serveur Sprint \`${serverId}\` en suivant ces étapes :`,
-              '1. Appelle `sprint_list` pour récupérer sa configuration (commande, port, dossier, dernier code de sortie).',
-              `2. Appelle \`sprint_logs\` sur \`${serverId}\` avec \`onlyErrors: true\` puis les 80 dernières lignes.`,
-              '3. Vérifie avec `sprint_ports` si un autre processus occupe son port.',
+              `1. Appelle \`sprint_list\` avec \`query: "${serverId}"\` pour récupérer sa configuration (commande, port, dossier, dernier code de sortie).`,
+              `2. Appelle \`sprint_logs\` sur \`${serverId}\` avec \`onlyErrors: true\`, puis sans filtre si cela ne suffit pas.`,
+              '3. Vérifie avec `sprint_ports` (`port` précisé) si un autre processus occupe son port.',
               '4. Appelle `sprint_env_audit` sur son projet pour repérer d’éventuelles clés manquantes ou vides.',
               '5. Résume la cause probable et propose l’action corrective (ex. `sprint_kill_port`, `sprint_restart` ou correction dans le code).',
             ].join('\n'),
@@ -1233,9 +1260,10 @@ async function handle(message) {
     return;
   }
   if (message.method === 'tools/call') {
-    const result = await callTool(message.params?.name, message.params?.arguments || {});
+    const { name, arguments: args } = message.params || {};
+    const result = await callTool(name, args || {});
     reply(message.id, {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+      content: [{ type: 'text', text: formatResult(name, result, args || {}) }],
       isError: result.ok === false,
     });
     return;

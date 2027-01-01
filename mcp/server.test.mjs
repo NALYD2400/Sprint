@@ -14,6 +14,7 @@ import {
   updateServerOffline,
   disconnectOffline,
   auditEnvOffline,
+  formatResult,
 } from './server.mjs';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'sprint-mcp-'));
@@ -283,12 +284,58 @@ mockBridge.close();
 
 assert.equal(receivedAuth.every((header) => header === `Bearer ${bridgeToken}`), true);
 assert.equal(JSON.parse(liveReplies[0].result.content[0].text).mode, 'live');
-assert.equal(JSON.parse(liveReplies[1].result.content[0].text).lines[0].text, 'Error: EADDRINUSE');
-const portsPayload = JSON.parse(liveReplies[2].result.content[0].text);
-assert.equal(portsPayload.ports.length, 1, 'protected system ports should be filtered by default');
-assert.equal(portsPayload.ports[0].port, 3000);
+assert.equal(liveReplies[1].result.content[0].text, 'actif, nextSeq=1\n! Error: EADDRINUSE');
+assert.equal(
+  liveReplies[2].result.content[0].text,
+  '3000 node pid=1234\n1 système masqué(s) (includeSystem).',
+  'protected system ports should be filtered by default, and the reply says so',
+);
 assert.equal(JSON.parse(liveReplies[3].result.content[0].text).pid, 4321);
 assert.equal(JSON.parse(liveReplies[4].result.contents[0].text).lines[0].isError, true);
+
+// 9. Compact replies: small, without hiding anything silently
+const toolsSize = JSON.stringify(offlineReplies[1].result.tools).length;
+assert.ok(toolsSize < 4200, `tool definitions are loaded in every AI session, keep them short (${toolsSize} chars)`);
+
+const catalogue = {
+  ok: true,
+  mode: 'live',
+  projects: [
+    { id: 'prj_a', name: 'Boutique', root: 'D:\\Dev\\shop', color: '#fff', servers: [
+      { id: 'srv_a', name: 'Web', command: 'npm run dev', port: 3000, state: 'running', pid: 12, ramLimit: null, cpuUsage: 1.23456, uptimeMs: 61000, envKeys: ['KEY'] },
+      { id: 'srv_b', name: 'API', command: 'npm run api', port: 0, state: 'stopped', lastExitCode: 1, envKeys: [] },
+    ] },
+    { id: 'prj_b', name: 'Blog', root: 'D:\\Dev\\shop-blog', servers: [] },
+  ],
+};
+assert.equal(
+  formatResult('sprint_list', catalogue),
+  'live, 2 projets. Détail : query.\nBoutique [prj_a]\n- Web [srv_a] :3000 actif\n- API [srv_b] crash (1)\nBlog [prj_b]',
+);
+const found = (query) => JSON.parse(formatResult('sprint_list', catalogue, { query })).projects.map((p) => p.id);
+assert.deepEqual(found('srv_b'), ['prj_a']);
+assert.deepEqual(found('blog'), ['prj_b']);
+assert.deepEqual(found('d:/dev/shop-blog/src'), ['prj_b'], 'a subfolder finds its own project only');
+const detail = JSON.parse(formatResult('sprint_list', catalogue, { query: 'boutique' })).projects[0].servers[0];
+assert.deepEqual(detail, { id: 'srv_a', name: 'Web', command: 'npm run dev', port: 3000, state: 'running', pid: 12, cpuUsage: 1.2, envKeys: ['KEY'], uptimeS: 61 });
+assert.match(formatResult('sprint_list', catalogue, { query: 'absent' }), /Aucun projet/);
+
+const logs = (texts, args) => formatResult('sprint_logs', {
+  ok: true, running: false, nextSeq: 9, truncated: false, lines: texts.map((text) => ({ text, isError: false })),
+}, args);
+assert.equal(logs(['a', 'a', '', 'b']), 'arrêté, nextSeq=9\na (×2)\nb');
+assert.match(logs(['x'.repeat(1000)]), /…\[\+400 car\.\]$/);
+assert.ok(logs(['x'.repeat(1000)], { lines: 1 }).endsWith('x'.repeat(1000)), 'a few lines are never cut');
+const many = logs(Array.from({ length: 500 }, (_, i) => `${i} ${'y'.repeat(200)}`));
+assert.ok(many.length < 17000);
+assert.match(many, /plus anciennes omises/);
+assert.match(many, /\n499 y+$/, 'the newest lines are kept');
+
+const started = JSON.parse(formatResult('sprint_start', { ok: true, mode: 'live', serverId: 's', pid: 1, port: 80, portReady: false }));
+assert.equal(started.portReady, false, 'a port that never answered must stay visible');
+const auditText = formatResult('sprint_env_audit', envAudit);
+assert.deepEqual(JSON.parse(auditText).missingFromEnv, ['MISSING_SECRET']);
+assert.equal(auditText.includes('secret-token'), false);
 
 // Cleanup temp directory
 rmSync(root, { recursive: true, force: true });
